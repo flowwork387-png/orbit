@@ -11,10 +11,13 @@ import {
   Lock,
   Mic,
   Paperclip,
+  Phone,
   Send,
   SlidersHorizontal,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -39,6 +42,7 @@ import {
   safeExternalUrl,
 } from '../lib/constants';
 import { NovaSetupModal } from './NovaSetupModal';
+import { getSpeechRecognitionCtor, speakWithGender, stopSpeaking } from '../lib/voice';
 import type {
   GlobalConfig,
   NovaMessage,
@@ -84,6 +88,117 @@ export const NovaChatView: React.FC<Props> = ({
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [badgeToast, setBadgeToast] = useState('');
+  const [autoVoice, setAutoVoice] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('orbit-nova-autovoice') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [listeningLive, setListeningLive] = useState(false);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const companionGender = (profile.novaGender === 'male' || profile.novaGender === 'neutral'
+    ? profile.novaGender
+    : 'female');
+
+  const toggleAutoVoice = () => {
+    setAutoVoice((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('orbit-nova-autovoice', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (!next) {
+        stopSpeaking();
+        setSpeakingMsgId(null);
+      } else {
+        speakWithGender(
+          companionGender === 'male'
+            ? `Hey! Ab main tumse voice mein baat kar raha hun.`
+            : `Hey! Ab main tumse voice mein baat kar rahi hun.`,
+          companionGender
+        );
+      }
+      return next;
+    });
+  };
+
+  const toggleSpeakMessage = (msgId: string, text: string) => {
+    if (speakingMsgId === msgId) {
+      stopSpeaking();
+      setSpeakingMsgId(null);
+      return;
+    }
+    const ok = speakWithGender(text, companionGender, {
+      onStart: () => setSpeakingMsgId(msgId),
+      onEnd: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
+      onError: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
+    });
+    if (!ok) {
+      setError('Voice playback is not supported in this browser.');
+    }
+  };
+
+  const toggleLiveVoiceTalk = () => {
+    if (listeningLive) {
+      recognitionRef.current?.stop();
+      setListeningLive(false);
+      return;
+    }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setError('Live voice talk is supported in Chrome/Edge. You can still use the Mic button to send a voice note!');
+      return;
+    }
+    setError('');
+    stopSpeaking();
+    setSpeakingMsgId(null);
+    const recog = new Ctor();
+    recog.lang = 'en-IN';
+    recog.interimResults = false;
+    recog.continuous = false;
+    let captured = '';
+    recog.onresult = (ev) => {
+      const last = ev.results[ev.results.length - 1];
+      if (last && last[0]?.transcript) {
+        captured = last[0].transcript.trim();
+      }
+    };
+    recog.onerror = (ev) => {
+      if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+        setError(`Voice input error: ${ev.error}`);
+      }
+      setListeningLive(false);
+    };
+    recog.onend = () => {
+      setListeningLive(false);
+      recognitionRef.current = null;
+      if (captured) {
+        // Automatically turn on spoken replies during live voice conversation
+        if (!autoVoice) {
+          setAutoVoice(true);
+          try {
+            localStorage.setItem('orbit-nova-autovoice', '1');
+          } catch {
+            // ignore
+          }
+        }
+        void sendToNova(captured);
+      }
+    };
+    recognitionRef.current = recog;
+    setListeningLive(true);
+    recog.start();
+  };
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+      recognitionRef.current?.stop();
+    };
+  }, []);
 
   const companionName = getCompanionName(profile);
   const companionAvatar = getCompanionAvatar(profile);
@@ -340,7 +455,7 @@ export const NovaChatView: React.FC<Props> = ({
 
       const needsHelp = Boolean(data.adminQuestion);
 
-      await addDoc(collection(db, novaCol), {
+      const novaDocRef = await addDoc(collection(db, novaCol), {
         ownerUid: profile.uid,
         sender: 'nova',
         text: data.reply!.slice(0, 6000),
@@ -355,6 +470,15 @@ export const NovaChatView: React.FC<Props> = ({
         needsAdminHelp: needsHelp,
         createdAt: serverTimestamp(),
       });
+
+      // Speak Nova's reply aloud in the selected male/female voice when Auto-Voice is ON
+      if (autoVoice && data.reply) {
+        speakWithGender(data.reply, companionGender, {
+          onStart: () => setSpeakingMsgId(novaDocRef.id),
+          onEnd: () => setSpeakingMsgId((cur) => (cur === novaDocRef.id ? null : cur)),
+          onError: () => setSpeakingMsgId((cur) => (cur === novaDocRef.id ? null : cur)),
+        });
+      }
 
       // Automatically generate a consistent character photo / diagram if Nova requested one
       if (data.imagePrompt) {
@@ -683,6 +807,23 @@ export const NovaChatView: React.FC<Props> = ({
           )}
           <button
             type="button"
+            onClick={toggleAutoVoice}
+            title={
+              autoVoice
+                ? `Auto-voice ON (${companionGender} voice) — click to mute`
+                : `Turn on ${companionGender} voice replies`
+            }
+            aria-label={autoVoice ? 'Mute auto voice' : 'Enable auto voice'}
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
+              autoVoice
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            {autoVoice ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
             onClick={() => setShowSetupModal(true)}
             className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
           >
@@ -937,15 +1078,40 @@ export const NovaChatView: React.FC<Props> = ({
                 </div>
 
                 {!isUser && (
-                  <button
-                    type="button"
-                    onClick={() => handleSoftDelete(m.id)}
-                    title="Delete message"
-                    aria-label="Delete message"
-                    className="mb-1 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 opacity-0 transition hover:bg-slate-200/70 hover:text-red-600 group-hover:opacity-100 focus:opacity-100 dark:hover:bg-slate-800 dark:hover:text-red-400"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="mb-1 flex items-center gap-0.5">
+                    {m.text && (
+                      <button
+                        type="button"
+                        onClick={() => toggleSpeakMessage(m.id, m.text)}
+                        title={
+                          speakingMsgId === m.id
+                            ? 'Stop voice'
+                            : `Listen (${companionGender} voice)`
+                        }
+                        aria-label={speakingMsgId === m.id ? 'Stop voice' : 'Listen to message'}
+                        className={`flex h-8 w-8 items-center justify-center rounded-lg transition hover:bg-slate-200/70 dark:hover:bg-slate-800 ${
+                          speakingMsgId === m.id
+                            ? 'text-indigo-600 opacity-100 dark:text-indigo-400'
+                            : 'text-slate-400 opacity-60 hover:text-indigo-600 group-hover:opacity-100 dark:hover:text-indigo-400'
+                        }`}
+                      >
+                        {speakingMsgId === m.id ? (
+                          <Square className="h-3 w-3 fill-current" />
+                        ) : (
+                          <Volume2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleSoftDelete(m.id)}
+                      title="Delete message"
+                      aria-label="Delete message"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 opacity-0 transition hover:bg-slate-200/70 hover:text-red-600 group-hover:opacity-100 focus:opacity-100 dark:hover:bg-slate-800 dark:hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 )}
               </div>
             );
@@ -1019,7 +1185,7 @@ export const NovaChatView: React.FC<Props> = ({
             onClick={toggleRecording}
             title={recording ? 'Stop & send voice note' : 'Record voice note for Nova'}
             aria-label={recording ? 'Stop recording' : 'Record voice note'}
-            className={`flex h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-2xl px-3.5 text-xs font-medium transition disabled:opacity-40 ${
+            className={`flex h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-2xl px-3 text-xs font-medium transition disabled:opacity-40 ${
               recording
                 ? 'bg-red-600 text-white hover:bg-red-700'
                 : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
@@ -1033,6 +1199,25 @@ export const NovaChatView: React.FC<Props> = ({
             ) : (
               <Mic className="h-4 w-4" />
             )}
+          </button>
+
+          <button
+            type="button"
+            disabled={uploading || sending || recording || profile.blocked}
+            onClick={toggleLiveVoiceTalk}
+            title={
+              listeningLive
+                ? 'Listening… click to stop'
+                : `Live voice talk with ${companionName} (${companionGender} voice)`
+            }
+            aria-label={listeningLive ? 'Stop live voice talk' : 'Live voice talk'}
+            className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl border transition disabled:opacity-40 ${
+              listeningLive
+                ? 'animate-pulse border-emerald-500 bg-emerald-600 text-white'
+                : 'border-slate-200 bg-slate-50 text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Phone className="h-4 w-4" />
           </button>
 
           <button
