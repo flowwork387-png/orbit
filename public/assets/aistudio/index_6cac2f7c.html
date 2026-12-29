@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>:root{color-scheme:light dark;--a:#4b3fd1;--s:#8882}*{box-sizing:border-box}body{margin:0 auto;max-width:480px;font:15px Sora,system-ui}
+header{background:var(--a);color:#fff;padding:20px;font-size:21px;font-weight:600;border-bottom-right-radius:34px}#v{padding:14px;display:flex;flex-direction:column;gap:10px}
+input,textarea,button,select{font:inherit;padding:12px;border:0;border-radius:14px;background:var(--s);width:100%}button{background:var(--a);color:#fff;cursor:pointer}
+.m{max-width:82%;padding:9px 13px;border-radius:18px;background:var(--s);align-self:flex-start;white-space:pre-wrap}.me{align-self:flex-end;background:var(--a);color:#fff}
+.log{display:flex;flex-direction:column;gap:8px;max-height:55dvh;overflow:auto}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#e5484d;margin-left:8px}.on{background:#30c463}</style>
+<title>Orbit</title><header>Orbit</header><div id="v"></div>
+<script>
+const E=(tag,p={},...k)=>{const e=Object.assign(document.createElement(tag),p);e.append(...k);return e},I=(placeholder,type="text",value="")=>E("input",{placeholder,type,value}),B=(t,f)=>E("button",{textContent:t,onclick:()=>Promise.resolve(f()).catch(x=>alert(x.message))});
+async function post(u,b){const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}),d=await r.json();if(!r.ok)throw Error(d.error);return d}
+const bubbles=(box,chat,mine)=>{box.replaceChildren(...chat.map(m=>E("div",{className:"m"+(m.from===mine?" me":""),textContent:m.text})));box.scrollTop=box.scrollHeight};
+let me=JSON.parse(localStorage.getItem("me")||"null"),timer;
+const call=(d,x={})=>post("/api/app",{...me,do:d,...x}),keep=s=>{me=s;localStorage.setItem("me",JSON.stringify(s))},show=(...k)=>{clearInterval(timer);v.replaceChildren(...k)};
+function signup(){const n=I("Name"),p=I("Password (8+ characters)","password"),c=I("Confirm password","password");
+show(n,p,c,E("small",{textContent:"By continuing you confirm you are 18+. Your account details and chats with Nova (AI) are stored and can be read by the app admin."}),B("Create account",async()=>{if(p.value!==c.value)throw Error("Passwords do not match");keep(await post("/api/app",{do:"signup",name:n.value,pass:p.value}));alert("Your code: "+me.code+". Save it to log in on another phone.");await home()}),B("I already have an account",login))}
+function login(){const c=I("Your code"),p=I("Password","password");show(c,p,B("Log in",async()=>{keep(await post("/api/app",{do:"login",code:c.value,pass:p.value}));await home()}),B("Create account",signup))}
+async function home(){const d=await call("home"),q=I("Search by code");
+show(E("b",{textContent:d.name+" | "+me.code}),q,B("Open chat",()=>chat(q.value,q.value)),B("Nova (AI)",()=>chat("AI","Nova (AI)")),...d.contacts.map(c=>B(c.name,()=>chat(c.code,c.name))),B("Settings",()=>settings(d.name)))}
+async function chat(to,title){let d=await call("chat",{to});const box=E("div",{className:"log"}),t=I("Message"),draw=()=>bubbles(box,d.chat,to==="AI"?"user":me.code);
+show(B("Back",home),E("b",{textContent:title}),box,t,B("Send",async()=>{const text=t.value;if(!text.trim())return;t.value="";d=await call("send",{to,text});draw()}));draw();
+timer=setInterval(()=>call("chat",{to}).then(x=>{if(x.chat.at(-1)?.time!==d.chat.at(-1)?.time){d=x;draw()}}).catch(()=>{}),7000)}
+function settings(name){const n=I("Name","text",name),p=I("New password","password"),c=I("Confirm new password","password");
+show(B("Back",home),n,p,c,B("Save",async()=>{if(p.value!==c.value)throw Error("Passwords do not match");keep({...me,...await call("update",{name:n.value,pass:p.value})});alert("Saved")}),B("Log out",()=>{localStorage.removeItem("me");me=null;login()}))}
+me?home().catch(x=>{alert(x.message);login()}):signup();
+</script>

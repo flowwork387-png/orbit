@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>:root{color-scheme:light dark;--a:#4b3fd1;--s:#8882}*{box-sizing:border-box}body{margin:0 auto;max-width:480px;font:15px Sora,system-ui}
+header{background:var(--a);color:#fff;padding:20px;font-size:21px;font-weight:600;border-bottom-right-radius:34px}#v{padding:14px;display:flex;flex-direction:column;gap:10px}
+input,textarea,button,select{font:inherit;padding:12px;border:0;border-radius:14px;background:var(--s);width:100%}button{background:var(--a);color:#fff;cursor:pointer}
+.m{max-width:82%;padding:9px 13px;border-radius:18px;background:var(--s);align-self:flex-start;white-space:pre-wrap}.me{align-self:flex-end;background:var(--a);color:#fff}
+.log{display:flex;flex-direction:column;gap:8px;max-height:55dvh;overflow:auto}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#e5484d;margin-left:8px}.on{background:#30c463}</style>
+<title>Orbit admin</title><header>Admin <small>API<i id="l1" class="dot"></i> Firebase<i id="l2" class="dot"></i></small></header><div id="v"></div>
+<script>
+const E=(tag,p={},...k)=>{const e=Object.assign(document.createElement(tag),p);e.append(...k);return e},I=(placeholder,type="text",value="")=>E("input",{placeholder,type,value}),B=(t,f)=>E("button",{textContent:t,onclick:()=>Promise.resolve(f()).catch(x=>alert(x.message))});
+async function post(u,b){const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}),d=await r.json();if(!r.ok)throw Error(d.error);return d}
+const bubbles=(box,chat,mine)=>{box.replaceChildren(...chat.map(m=>E("div",{className:"m"+(m.from===mine?" me":""),textContent:m.text})));box.scrollTop=box.scrollHeight};
+let auth;const call=(d,x={})=>post("/api/admin",{...auth,do:d,...x});
+function login(){const u=I("Admin login"),p=I("Password","password");v.replaceChildren(u,p,B("Log in",async()=>{auth={au:u.value,ap:p.value};home(await call("home"))}))}
+function home(d){l1.classList.toggle("on",d.ai);l2.classList.toggle("on",d.fire);
+const t=I("Default topic","text",d.s.topic),i=E("textarea",{placeholder:"Instructions for Nova",value:d.s.instructions}),m=I("Follow-up after minutes (0 = off)","number",d.s.minutes),k=I("New Gemini API key (blank = keep)","password"),nu=I("New admin login (blank = keep)"),np=I("New admin password (blank = keep)","password");
+v.replaceChildren(E("b",{textContent:"Users"}),...d.users.map(u=>B(u.name+" | "+u.code+(u.blocked?" (blocked)":""),()=>open_(u))),E("b",{textContent:"Settings"}),t,i,E("label",{},"Follow-up minutes",m),k,nu,np,
+B("Save settings",async()=>{const r=await call("settings",{topic:t.value,instructions:i.value,minutes:m.value,key:k.value,newUser:nu.value,newPass:np.value});if(nu.value)auth.au=nu.value.trim();if(np.value)auth.ap=np.value;home(r);alert("Saved")}))}
+async function open_(u){const target=u.code,d=await call("open",{target}),box=E("div",{className:"log"}),t=I("Topic for this user","text",d.u.topic),i=E("textarea",{placeholder:"Information about this user",value:d.u.info}),q=I("Talk to Nova about this user"),a=E("div",{className:"m"});
+const ask=async(text,save)=>{a.textContent="...";a.textContent=(await call("coach",{target,text,save})).answer};
+v.replaceChildren(B("Back",async()=>home(await call("home"))),E("b",{textContent:u.name}),box,t,i,B("Save topic and info",async()=>{await call("profile",{target,topic:t.value,info:i.value});alert("Saved")}),
+B("Where has the chat reached?",()=>ask("Summarise where the chat has reached and suggest the next step.")),a,q,B("Ask Nova",()=>ask(q.value)),B("Give as guidance",()=>ask(q.value,true)),
+B(u.blocked?"Unblock user":"Block user",async()=>{home(await call("block",{target}))}));bubbles(box,d.chat,"ai")}
+login();
+</script>

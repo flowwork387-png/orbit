@@ -1,0 +1,453 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core identity & validation primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidCode(code) {
+      return code is string && code.size() == 12 && code.matches('^ORB-[0-9A-F]{8}$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'vidsworking@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isValidMood(m) {
+      return m in ['friend', 'bestie', 'girlfriend', 'boyfriend', 'wife', 'husband', 'teacher', 'mentor', 'listener', 'partner', 'custom'];
+    }
+
+    // Entity validation blueprints
+    function isValidDirectoryEntry(d) {
+      return d.keys().hasAll(['uid', 'code', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'code', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 && d.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidCode(d.code)
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 40
+        && d.photoURL is string && d.photoURL.size() <= 500
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(d) {
+      return d.keys().hasAll([
+          'uid', 'code', 'displayName', 'email', 'photoURL', 'novaMood',
+          'customMoodNote', 'blocked', 'aboutUser', 'userTopic', 'adminGuidance',
+          'scheduledMessage', 'scheduledTopic', 'scheduledAtMs', 'scheduledSent',
+          'lastMessagePreview', 'unreadAdminAlerts', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'code', 'displayName', 'email', 'photoURL', 'novaMood',
+          'customMoodNote', 'userGender', 'onboardingComplete', 'novaName',
+          'novaGender', 'novaAvatarUrl', 'novaAppearance', 'novaRefImageUrl',
+          'blocked', 'aboutUser', 'novaMemory', 'userTopic', 'adminGuidance',
+          'scheduledMessage', 'scheduledTopic', 'scheduledAtMs', 'scheduledSent',
+          'lastMessagePreview', 'lastChatAt', 'unreadAdminAlerts', 'createdAt', 'updatedAt'
+        ])
+        && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 && d.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidCode(d.code)
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 40
+        && d.email is string && d.email.size() <= 160
+        && d.photoURL is string && d.photoURL.size() <= 500
+        && isValidMood(d.novaMood)
+        && d.customMoodNote is string && d.customMoodNote.size() <= 300
+        && (!('userGender' in d) || d.userGender in ['', 'male', 'female', 'other'])
+        && (!('onboardingComplete' in d) || d.onboardingComplete is bool)
+        && (!('novaName' in d) || (d.novaName is string && d.novaName.size() <= 32))
+        && (!('novaGender' in d) || d.novaGender in ['female', 'male', 'neutral'])
+        && (!('novaAvatarUrl' in d) || (d.novaAvatarUrl is string && d.novaAvatarUrl.size() <= 500))
+        && (!('novaAppearance' in d) || (d.novaAppearance is string && d.novaAppearance.size() <= 800))
+        && (!('novaRefImageUrl' in d) || (d.novaRefImageUrl is string && d.novaRefImageUrl.size() <= 500))
+        && d.blocked is bool
+        && d.aboutUser is string && d.aboutUser.size() <= 3000
+        && (!('novaMemory' in d) || (d.novaMemory is string && d.novaMemory.size() <= 4000))
+        && d.userTopic is string && d.userTopic.size() <= 300
+        && d.adminGuidance is string && d.adminGuidance.size() <= 4000
+        && d.scheduledMessage is string && d.scheduledMessage.size() <= 1000
+        && d.scheduledTopic is string && d.scheduledTopic.size() <= 300
+        && d.scheduledAtMs is number
+        && d.scheduledSent is bool
+        && d.lastMessagePreview is string && d.lastMessagePreview.size() <= 200
+        && (!('lastChatAt' in d) || d.lastChatAt is timestamp)
+        && d.unreadAdminAlerts is number && d.unreadAdminAlerts >= 0 && d.unreadAdminAlerts <= 10000
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDirectChat(d) {
+      return d.keys().hasAll([
+          'id', 'participants', 'participantCodes', 'participantNames',
+          'participantPhotos', 'lastMessageText', 'lastMessageSenderId',
+          'lastMessageType', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'participants', 'participantCodes', 'participantNames',
+          'participantPhotos', 'lastMessageText', 'lastMessageSenderId',
+          'lastMessageType', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.id)
+        && d.participants is list && d.participants.size() == 2
+        && d.participants[0] is string && d.participants[1] is string
+        && d.participants[0] != d.participants[1]
+        && d.participantCodes is map
+        && d.participantNames is map
+        && d.participantPhotos is map
+        && d.lastMessageText is string && d.lastMessageText.size() <= 200
+        && d.lastMessageSenderId is string && d.lastMessageSenderId.size() <= 128
+        && d.lastMessageType in ['text', 'image', 'video', 'audio']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(d) {
+      return d.keys().hasAll([
+          'senderId', 'senderCode', 'senderName', 'text', 'mediaType',
+          'mediaUrl', 'mediaName', 'mediaMime', 'mediaSize', 'deletedBy', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'senderId', 'senderCode', 'senderName', 'text', 'mediaType',
+          'mediaUrl', 'mediaName', 'mediaMime', 'mediaSize', 'deletedBy',
+          'deliveredTo', 'seenBy', 'createdAt'
+        ])
+        && d.senderId is string && d.senderId.size() >= 1 && d.senderId.size() <= 128
+        && isValidCode(d.senderCode)
+        && d.senderName is string && d.senderName.size() >= 1 && d.senderName.size() <= 40
+        && d.text is string && d.text.size() <= 2000
+        && d.mediaType in ['none', 'image', 'video', 'audio']
+        && d.mediaUrl is string && d.mediaUrl.size() <= 500
+        && d.mediaName is string && d.mediaName.size() <= 200
+        && d.mediaMime is string && d.mediaMime.size() <= 100
+        && d.mediaSize is number && d.mediaSize >= 0 && d.mediaSize <= 26214400
+        && d.deletedBy is list && d.deletedBy.size() <= 2
+        && (d.deletedBy.size() == 0 || d.deletedBy[0] is string)
+        && (!('deliveredTo' in d) || (d.deliveredTo is list && d.deliveredTo.size() <= 2 && (d.deliveredTo.size() == 0 || d.deliveredTo[0] is string)))
+        && (!('seenBy' in d) || (d.seenBy is list && d.seenBy.size() <= 2 && (d.seenBy.size() == 0 || d.seenBy[0] is string)))
+        && d.createdAt is timestamp;
+    }
+
+    function isValidNovaMessage(d) {
+      return d.keys().hasAll([
+          'ownerUid', 'sender', 'text', 'mood', 'sources',
+          'deletedByUser', 'needsAdminHelp', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'ownerUid', 'sender', 'text', 'mood', 'sources',
+          'deletedByUser', 'needsAdminHelp', 'createdAt',
+          'mediaType', 'mediaUrl', 'mediaName', 'mediaMime', 'mediaSize'
+        ])
+        && d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128
+        && d.sender in ['user', 'nova', 'admin_scheduled']
+        && d.text is string && d.text.size() <= 6000
+        && (d.text.size() >= 1 || ('mediaType' in d && d.mediaType in ['image', 'video', 'audio']))
+        && d.mood is string && d.mood.size() <= 32
+        && d.sources is list && d.sources.size() <= 10
+        && d.deletedByUser is bool
+        && d.needsAdminHelp is bool
+        && (!('mediaType' in d) || d.mediaType in ['none', 'image', 'video', 'audio'])
+        && (!('mediaUrl' in d) || (d.mediaUrl is string && d.mediaUrl.size() <= 500))
+        && (!('mediaName' in d) || (d.mediaName is string && d.mediaName.size() <= 200))
+        && (!('mediaMime' in d) || (d.mediaMime is string && d.mediaMime.size() <= 100))
+        && (!('mediaSize' in d) || (d.mediaSize is number && d.mediaSize >= 0 && d.mediaSize <= 26214400))
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAdminQuestion(d) {
+      return d.keys().hasAll([
+          'userUid', 'userCode', 'userName', 'userMessage', 'question',
+          'status', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'userUid', 'userCode', 'userName', 'userMessage', 'question',
+          'status', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && d.userUid is string && d.userUid.size() >= 1 && d.userUid.size() <= 128
+        && isValidCode(d.userCode)
+        && d.userName is string && d.userName.size() >= 1 && d.userName.size() <= 40
+        && d.userMessage is string && d.userMessage.size() <= 1000
+        && d.question is string && d.question.size() >= 1 && d.question.size() <= 1000
+        && d.status in ['open', 'answered', 'dismissed']
+        && d.adminReply is string && d.adminReply.size() <= 2000
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCoachMessage(d) {
+      return d.keys().hasAll(['userUid', 'sender', 'text', 'savedAsGuidance', 'createdAt'])
+        && d.keys().hasOnly(['userUid', 'sender', 'text', 'savedAsGuidance', 'createdAt'])
+        && d.userUid is string && d.userUid.size() >= 1 && d.userUid.size() <= 128
+        && d.sender in ['admin', 'nova']
+        && d.text is string && d.text.size() >= 1 && d.text.size() <= 6000
+        && d.savedAsGuidance is bool
+        && d.createdAt is timestamp;
+    }
+
+    function isValidGlobalConfig(d) {
+      return d.keys().hasAll(['defaultTopic', 'globalInstructions', 'defaultMood', 'followUpMinutes', 'updatedAt'])
+        && d.keys().hasOnly(['defaultTopic', 'globalInstructions', 'defaultMood', 'followUpMinutes', 'updatedAt'])
+        && d.defaultTopic is string && d.defaultTopic.size() <= 300
+        && d.globalInstructions is string && d.globalInstructions.size() <= 4000
+        && isValidMood(d.defaultMood)
+        && d.followUpMinutes is number && d.followUpMinutes >= 0 && d.followUpMinutes <= 10080
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidNovaReminder(d) {
+      return d.keys().hasAll(['ownerUid', 'message', 'reason', 'sendAtMs', 'sent', 'createdAt'])
+        && d.keys().hasOnly(['ownerUid', 'message', 'reason', 'sendAtMs', 'sent', 'createdAt'])
+        && d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128
+        && d.message is string && d.message.size() >= 1 && d.message.size() <= 1000
+        && d.reason is string && d.reason.size() <= 300
+        && d.sendAtMs is number && d.sendAtMs > 0
+        && d.sent is bool
+        && d.createdAt is timestamp;
+    }
+
+    // 1. Public safe code lookup directory (no PII)
+    match /userDirectory/{code} {
+      allow get: if isVerified() && isValidCode(code);
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidCode(code)
+        && isValidDirectoryEntry(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().code == code
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidCode(code)
+        && isValidDirectoryEntry(incoming())
+        && incoming().uid == existing().uid
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(existing().uid) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidCode(code);
+    }
+
+    // 2. Private user profiles
+    match /users/{uid} {
+      allow get: if (isOwner(uid) || isAdmin()) && isValidId(uid);
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().uid == uid
+        && incoming().blocked == false
+        && incoming().aboutUser == ''
+        && incoming().userTopic == ''
+        && incoming().adminGuidance == ''
+        && incoming().scheduledMessage == ''
+        && incoming().scheduledTopic == ''
+        && incoming().scheduledAtMs == 0
+        && incoming().scheduledSent == false
+        && incoming().unreadAdminAlerts == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'photoURL', 'novaMood', 'customMoodNote',
+            'userGender', 'onboardingComplete', 'novaName', 'novaGender',
+            'novaAvatarUrl', 'novaAppearance', 'novaRefImageUrl',
+            'novaMemory', 'lastMessagePreview', 'lastChatAt', 'unreadAdminAlerts', 'updatedAt'
+          ])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'blocked', 'aboutUser', 'novaMemory', 'userTopic', 'adminGuidance',
+            'scheduledMessage', 'scheduledTopic', 'scheduledAtMs', 'scheduledSent',
+            'lastMessagePreview', 'lastChatAt', 'unreadAdminAlerts', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 3. Direct 1-to-1 chats
+    match /directChats/{chatId} {
+      allow get: if isVerified() && isValidId(chatId) && (request.auth.uid in existing().participants || isAdmin());
+      allow list: if isVerified() && (request.auth.uid in resource.data.participants || isAdmin());
+      allow create: if isVerified()
+        && isValidId(chatId)
+        && isValidDirectChat(incoming())
+        && incoming().id == chatId
+        && request.auth.uid in incoming().participants
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(chatId)
+        && isValidDirectChat(incoming())
+        && incoming().id == existing().id
+        && incoming().participants == existing().participants
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && request.auth.uid in existing().participants
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'participantNames', 'participantPhotos', 'lastMessageText',
+          'lastMessageSenderId', 'lastMessageType', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isVerified() && isValidId(chatId) && isValidId(messageId)
+          && (request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participants || isAdmin());
+        allow list: if isVerified() && isValidId(chatId)
+          && (request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participants || isAdmin());
+        allow create: if isVerified()
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && isValidDirectMessage(incoming())
+          && incoming().senderId == request.auth.uid
+          && incoming().deletedBy.size() == 0
+          && incoming().createdAt == request.time
+          && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participants;
+        allow update: if isVerified()
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && isValidDirectMessage(incoming())
+          && incoming().senderId == existing().senderId
+          && incoming().createdAt == existing().createdAt
+          && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participants
+          && incoming().diff(existing()).affectedKeys().hasOnly(['deletedBy', 'deliveredTo', 'seenBy']);
+        allow delete: if false;
+      }
+    }
+
+    // 4. Nova AI chat history (soft-delete preserves memory for Nova & Admin)
+    match /novaChats/{uid}/messages/{messageId} {
+      allow get: if (isOwner(uid) || isAdmin()) && isValidId(uid) && isValidId(messageId);
+      allow list: if (isOwner(uid) || isAdmin()) && isValidId(uid);
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isValidId(messageId)
+        && isValidNovaMessage(incoming())
+        && incoming().ownerUid == uid
+        && incoming().deletedByUser == false
+        && incoming().createdAt == request.time
+        && (
+          (isOwner(uid) && incoming().sender in ['user', 'nova']) ||
+          (isAdmin() && incoming().sender in ['nova', 'admin_scheduled'])
+        );
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isValidId(messageId)
+        && isValidNovaMessage(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().sender == existing().sender
+        && incoming().text == existing().text
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isOwner(uid) && incoming().deletedByUser == true && incoming().diff(existing()).affectedKeys().hasOnly(['deletedByUser'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['deletedByUser', 'needsAdminHelp']))
+        );
+      allow delete: if isAdmin() && isValidId(uid) && isValidId(messageId);
+    }
+
+    // 5. Nova's questions for the Admin inbox
+    match /adminQuestions/{questionId} {
+      allow get: if isAdmin() && isValidId(questionId);
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(questionId)
+        && isValidAdminQuestion(incoming())
+        && incoming().userUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().adminReply == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(questionId)
+        && isValidAdminQuestion(incoming())
+        && incoming().userUid == existing().userUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(questionId);
+    }
+
+    // 6. Private Admin <-> Nova coaching conversation per user
+    match /adminNotes/{uid}/coachMessages/{messageId} {
+      allow get: if isAdmin() && isValidId(uid) && isValidId(messageId);
+      allow list: if isAdmin() && isValidId(uid);
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && isValidId(messageId)
+        && isValidCoachMessage(incoming())
+        && incoming().userUid == uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(uid)
+        && isValidId(messageId)
+        && isValidCoachMessage(incoming())
+        && incoming().userUid == existing().userUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['savedAsGuidance']);
+      allow delete: if isAdmin() && isValidId(uid) && isValidId(messageId);
+    }
+
+    // 7. Global Nova configuration
+    match /appConfig/{docId} {
+      allow get: if isVerified() && docId == 'global';
+      allow list: if false;
+      allow create: if isAdmin() && docId == 'global' && isValidGlobalConfig(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && docId == 'global' && isValidGlobalConfig(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 8. Admin registry
+    match /admins/{uid} {
+      allow get: if (isOwner(uid) || isAdmin()) && isValidId(uid);
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 9. Autonomous Nova self-scheduled reminders
+    match /novaReminders/{uid}/items/{reminderId} {
+      allow get: if (isOwner(uid) || isAdmin()) && isValidId(uid) && isValidId(reminderId);
+      allow list: if (isOwner(uid) || isAdmin()) && isValidId(uid);
+      allow create: if (isOwner(uid) || isAdmin())
+        && isValidId(uid)
+        && isValidId(reminderId)
+        && isValidNovaReminder(incoming())
+        && incoming().ownerUid == uid
+        && incoming().sent == false
+        && incoming().createdAt == request.time;
+      allow update: if (isOwner(uid) || isAdmin())
+        && isValidId(uid)
+        && isValidId(reminderId)
+        && isValidNovaReminder(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['sent']);
+      allow delete: if (isOwner(uid) || isAdmin()) && isValidId(uid) && isValidId(reminderId);
+    }
+  }
+}
