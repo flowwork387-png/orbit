@@ -12,6 +12,7 @@ import {
   Mic,
   Paperclip,
   Phone,
+  Plus,
   Send,
   SlidersHorizontal,
   Square,
@@ -32,6 +33,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { logToRecycleBin } from '../lib/recycleBin';
 import {
   formatBytes,
   formatTime,
@@ -43,6 +45,7 @@ import {
 } from '../lib/constants';
 import { NovaSetupModal } from './NovaSetupModal';
 import { getSpeechRecognitionCtor, speakWithGender, stopSpeaking } from '../lib/voice';
+import { computeChatTimeGap, toMillis } from '../lib/timeGap';
 import type {
   GlobalConfig,
   NovaMessage,
@@ -57,7 +60,7 @@ interface Props {
   reminders: NovaReminder[];
   globalConfig: GlobalConfig | null;
   onBack?: () => void;
-  onNotify?: (title: string, body: string) => void;
+  onNotify?: (title: string, body: string, opts?: { avatarUrl?: string; badge?: string; target?: { type: 'nova' } }) => void;
 }
 
 interface PendingMedia {
@@ -85,6 +88,7 @@ export const NovaChatView: React.FC<Props> = ({
   const [showReminders, setShowReminders] = useState(false);
   const [optimistic, setOptimistic] = useState<NovaMessage[]>([]);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [badgeToast, setBadgeToast] = useState('');
@@ -278,6 +282,7 @@ export const NovaChatView: React.FC<Props> = ({
     localStorage.setItem(schedKey, 'sent');
     (async () => {
       try {
+        const gap = computeChatTimeGap(messages, toMillis(profile.createdAt));
         const res = await fetch('/api/nova/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -291,9 +296,24 @@ export const NovaChatView: React.FC<Props> = ({
             customMoodNote: profile.customMoodNote,
             topic: profile.scheduledTopic || profile.userTopic || globalConfig?.defaultTopic || '',
             aboutUser: profile.aboutUser,
+            novaMemory: profile.novaMemory || '',
+            characterStory: profile.characterStory || '',
             adminGuidance: profile.adminGuidance,
             globalInstructions: globalConfig?.globalInstructions || '',
-            history: messages.slice(-20).map((m) => ({
+            userLocalTime: new Date().toLocaleString('en-US', {
+              weekday: 'short',
+              year: 'numeric',
+              month: 'short',
+              day: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            userTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+            timeGapMinutes: gap.timeGapMinutes,
+            timeGapLabel: gap.timeGapLabel,
+            lastUserMsgLocalTime: gap.lastUserMsgLocalTime,
+            silenceLabel: gap.silenceLabel,
+            history: messages.slice(-45).map((m) => ({
               sender: m.sender,
               text: m.text,
               mediaType: m.mediaType,
@@ -324,11 +344,16 @@ export const NovaChatView: React.FC<Props> = ({
           createdAt: serverTimestamp(),
         });
         await updateDoc(doc(db, 'users', profile.uid), {
+          scheduledSent: true,
           lastMessagePreview: data.reply.slice(0, 180),
           lastChatAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        onNotify?.(companionName, data.reply);
+        onNotify?.(companionName, data.reply, {
+          avatarUrl: companionAvatar,
+          badge: 'Message',
+          target: { type: 'nova' },
+        });
       } catch (err) {
         console.error('Scheduled check-in failed:', err);
       }
@@ -385,6 +410,9 @@ export const NovaChatView: React.FC<Props> = ({
         return docRef;
       });
 
+      // Measure exact time gap BEFORE this new message is added
+      const gap = computeChatTimeGap(messages, toMillis(profile.createdAt));
+
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 20000);
       const novaApiPromise = fetch('/api/nova/chat', {
@@ -402,6 +430,7 @@ export const NovaChatView: React.FC<Props> = ({
           topic: profile.userTopic || globalConfig?.defaultTopic || '',
           aboutUser: profile.aboutUser,
           novaMemory: profile.novaMemory || '',
+          characterStory: profile.characterStory || '',
           adminGuidance: profile.adminGuidance,
           globalInstructions: globalConfig?.globalInstructions || '',
           userLocalTime: new Date().toLocaleString('en-US', {
@@ -413,7 +442,11 @@ export const NovaChatView: React.FC<Props> = ({
             minute: '2-digit',
           }),
           userTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-          history: messages.slice(-28).map((m) => ({
+          timeGapMinutes: gap.timeGapMinutes,
+          timeGapLabel: gap.timeGapLabel,
+          lastUserMsgLocalTime: gap.lastUserMsgLocalTime,
+          silenceLabel: gap.silenceLabel,
+          history: messages.slice(-45).map((m) => ({
             sender: m.sender,
             text: m.text,
             mediaType: m.mediaType,
@@ -532,18 +565,22 @@ export const NovaChatView: React.FC<Props> = ({
       }
 
       if (needsHelp && data.adminQuestion) {
-        userUpdate.unreadAdminAlerts = increment(1);
-        await addDoc(collection(db, 'adminQuestions'), {
-          userUid: profile.uid,
-          userCode: profile.code,
-          userName: profile.displayName,
-          userMessage: (text || `[Shared ${media?.mediaType || 'media'}]`).slice(0, 1000),
-          question: data.adminQuestion.slice(0, 1000),
-          status: 'open',
-          adminReply: '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await addDoc(collection(db, 'adminQuestions'), {
+            userUid: profile.uid,
+            userCode: profile.code,
+            userName: profile.displayName,
+            userMessage: (text || `[Shared ${media?.mediaType || 'media'}]`).slice(0, 1000),
+            question: data.adminQuestion.slice(0, 1000),
+            status: 'open',
+            adminReply: '',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          userUpdate.unreadAdminAlerts = increment(1);
+        } catch (qErr) {
+          console.warn('Could not deliver question to Admin Inbox:', qErr);
+        }
       }
       await updateDoc(doc(db, 'users', profile.uid), userUpdate);
     } catch (err) {
@@ -600,6 +637,7 @@ export const NovaChatView: React.FC<Props> = ({
             ? 'Yeh lo meri pehli photo — ab aage bhi yahi face rahega 😊'
             : `${companionName} ki pehli photo — iska look lock kar diya hai!`;
 
+      const safeMediaUrl = data.mediaUrl.slice(0, 500);
       await addDoc(collection(db, `novaChats/${profile.uid}/messages`), {
         ownerUid: profile.uid,
         sender: 'nova',
@@ -607,9 +645,9 @@ export const NovaChatView: React.FC<Props> = ({
         mood: profile.novaMood,
         sources: [],
         mediaType: 'image',
-        mediaUrl: data.mediaUrl,
-        mediaName: data.mediaName || 'photo.png',
-        mediaMime: data.mediaMime || 'image/png',
+        mediaUrl: safeMediaUrl,
+        mediaName: (data.mediaName || 'photo.png').slice(0, 200),
+        mediaMime: (data.mediaMime || 'image/png').slice(0, 100),
         mediaSize: data.mediaSize || 0,
         deletedByUser: false,
         needsAdminHelp: false,
@@ -623,7 +661,7 @@ export const NovaChatView: React.FC<Props> = ({
       };
       // Lock the FIRST generated character photo automatically so the face never changes!
       if (!profile.novaRefImageUrl && !data.isDiagram) {
-        updates.novaRefImageUrl = data.mediaUrl;
+        updates.novaRefImageUrl = safeMediaUrl;
         if (data.characterDescription && !profile.novaAppearance) {
           updates.novaAppearance = data.characterDescription.slice(0, 800);
         }
@@ -727,13 +765,27 @@ export const NovaChatView: React.FC<Props> = ({
     }
   };
 
-  // Soft-delete: hides from user UI, stays visible to Nova memory & Admin!
-  const handleSoftDelete = async (msgId: string) => {
-    if (msgId.startsWith('temp-')) return;
-    const path = `novaChats/${profile.uid}/messages/${msgId}`;
+  // Soft-delete: hides from user UI, stays visible to Nova memory & Admin Recycle Bin!
+  const handleSoftDelete = async (msg: NovaMessage) => {
+    if (msg.id.startsWith('temp-')) return;
+    const path = `novaChats/${profile.uid}/messages/${msg.id}`;
     try {
-      await updateDoc(doc(db, `novaChats/${profile.uid}/messages`, msgId), {
+      await updateDoc(doc(db, `novaChats/${profile.uid}/messages`, msg.id), {
         deletedByUser: true,
+      });
+      void logToRecycleBin({
+        itemType: 'nova_message',
+        originalPath: path,
+        parentId: profile.uid,
+        ownerUid: profile.uid,
+        ownerName: profile.displayName,
+        ownerCode: profile.code,
+        title: `Nova chat · ${msg.sender === 'user' ? profile.displayName : companionName}`,
+        preview: msg.text || (msg.mediaType && msg.mediaType !== 'none' ? `[${msg.mediaType}]` : 'Deleted message'),
+        mediaType: msg.mediaType || 'none',
+        mediaUrl: msg.mediaUrl || '',
+        deletedByUid: profile.uid,
+        deletedByName: profile.displayName,
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
@@ -743,11 +795,25 @@ export const NovaChatView: React.FC<Props> = ({
   const handleClearVisible = async () => {
     try {
       await Promise.all(
-        realVisible.map((m) =>
-          updateDoc(doc(db, `novaChats/${profile.uid}/messages`, m.id), {
+        realVisible.map(async (m) => {
+          await updateDoc(doc(db, `novaChats/${profile.uid}/messages`, m.id), {
             deletedByUser: true,
-          })
-        )
+          });
+          void logToRecycleBin({
+            itemType: 'nova_message',
+            originalPath: `novaChats/${profile.uid}/messages/${m.id}`,
+            parentId: profile.uid,
+            ownerUid: profile.uid,
+            ownerName: profile.displayName,
+            ownerCode: profile.code,
+            title: `Nova chat · ${m.sender === 'user' ? profile.displayName : companionName}`,
+            preview: m.text || (m.mediaType && m.mediaType !== 'none' ? `[${m.mediaType}]` : 'Cleared message'),
+            mediaType: m.mediaType || 'none',
+            mediaUrl: m.mediaUrl || '',
+            deletedByUid: profile.uid,
+            deletedByName: profile.displayName,
+          });
+        })
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `novaChats/${profile.uid}/messages`);
@@ -773,38 +839,65 @@ export const NovaChatView: React.FC<Props> = ({
             type="button"
             onClick={() => setShowSetupModal(true)}
             title="Customize companion & DP"
-            className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-indigo-950 ring-1 ring-indigo-500/30 transition hover:ring-indigo-400"
+            className="relative h-10 w-10 shrink-0 rounded-full ring-1 ring-indigo-500/30 transition hover:ring-indigo-400"
           >
             <img
               src={companionAvatar}
               alt={companionName}
               referrerPolicy="no-referrer"
-              className="h-full w-full object-cover"
+              className="h-full w-full rounded-full bg-indigo-950 object-cover"
+            />
+            <span
+              aria-label="Online"
+              className="absolute bottom-0 right-0 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
             />
           </button>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
               {companionName}
             </h2>
-            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-              {activeMoodObj.label}
-              {profile.novaRefImageUrl ? ' · Look locked' : ' · Photos, voice & video'}
+            <p className="flex items-center gap-1.5 truncate text-xs text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                Online
+              </span>
+              <span className="opacity-40">·</span>
+              <span className="truncate">{activeMoodObj.label}</span>
+              {profile.novaRefImageUrl ? <span className="hidden sm:inline"> · Look locked</span> : null}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex shrink-0 items-center gap-1">
           {upcomingReminders.length > 0 && (
             <button
               type="button"
               onClick={() => setShowReminders((v) => !v)}
               title="Upcoming scheduled messages"
-              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-medium text-indigo-800 transition hover:bg-indigo-100 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200"
+              className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-full border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-medium text-indigo-800 transition hover:bg-indigo-100 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200"
             >
               <Bell className="h-3.5 w-3.5" />
               <span className="font-code">{formatRemaining(upcomingReminders[0].sendAtMs)}</span>
             </button>
           )}
+          <button
+            type="button"
+            disabled={uploading || sending || recording || profile.blocked}
+            onClick={toggleLiveVoiceTalk}
+            title={
+              listeningLive
+                ? 'Listening… click to stop'
+                : `Live voice call with ${companionName}`
+            }
+            aria-label={listeningLive ? 'Stop live voice call' : 'Live voice call'}
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition disabled:opacity-40 ${
+              listeningLive
+                ? 'animate-pulse border-emerald-500 bg-emerald-600 text-white'
+                : 'border-slate-200 bg-slate-50 text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Phone className="h-4 w-4" />
+          </button>
           <button
             type="button"
             onClick={toggleAutoVoice}
@@ -814,7 +907,7 @@ export const NovaChatView: React.FC<Props> = ({
                 : `Turn on ${companionGender} voice replies`
             }
             aria-label={autoVoice ? 'Mute auto voice' : 'Enable auto voice'}
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition ${
               autoVoice
                 ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
                 : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
@@ -825,10 +918,11 @@ export const NovaChatView: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setShowSetupModal(true)}
-            className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+            aria-label="Companion setup & mood"
+            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-800 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 sm:px-3"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>{activeMoodObj.label}</span>
+            <span className="hidden sm:inline">{activeMoodObj.label}</span>
           </button>
           {realVisible.length > 0 && (
             <button
@@ -836,7 +930,7 @@ export const NovaChatView: React.FC<Props> = ({
               onClick={handleClearVisible}
               title="Clear visible chat"
               aria-label="Clear visible chat"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-red-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-red-400"
+              className="hidden h-9 w-9 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-red-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-red-400 sm:flex"
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -942,7 +1036,7 @@ export const NovaChatView: React.FC<Props> = ({
                 {isUser && !m.id.startsWith('temp-') && (
                   <button
                     type="button"
-                    onClick={() => handleSoftDelete(m.id)}
+                    onClick={() => void handleSoftDelete(m)}
                     title="Delete message"
                     aria-label="Delete message"
                     className="mb-1 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 opacity-0 transition hover:bg-slate-200/70 hover:text-red-600 group-hover:opacity-100 focus:opacity-100 dark:hover:bg-slate-800 dark:hover:text-red-400"
@@ -1104,7 +1198,7 @@ export const NovaChatView: React.FC<Props> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => handleSoftDelete(m.id)}
+                      onClick={() => void handleSoftDelete(m)}
                       title="Delete message"
                       aria-label="Delete message"
                       className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 opacity-0 transition hover:bg-slate-200/70 hover:text-red-600 group-hover:opacity-100 focus:opacity-100 dark:hover:bg-slate-800 dark:hover:text-red-400"
@@ -1152,10 +1246,10 @@ export const NovaChatView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Multimodal Composer (Text + Photos + Videos + Voice Notes) */}
+      {/* Sleek compact WhatsApp-style mobile composer */}
       <form
         onSubmit={handleSend}
-        className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 pb-safe dark:border-slate-800 dark:bg-slate-900"
+        className="relative shrink-0 border-t border-slate-200 bg-white px-2.5 py-2 pb-safe dark:border-slate-800 dark:bg-slate-900 sm:px-4 sm:py-2.5"
       >
         <input
           ref={fileInputRef}
@@ -1167,105 +1261,146 @@ export const NovaChatView: React.FC<Props> = ({
             if (file) void uploadMediaAndSend(file);
           }}
         />
+
+        {/* Compact Attach / AI Photo / Call floating popover */}
+        {showAttachMenu && (
+          <>
+            <div
+              className="fixed inset-0 z-10"
+              onClick={() => setShowAttachMenu(false)}
+            />
+            <div className="absolute bottom-[calc(100%+8px)] left-3 z-20 flex w-56 flex-col gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAttachMenu(false);
+                  fileInputRef.current?.click();
+                }}
+                className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-800 transition hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-700/70"
+              >
+                <Paperclip className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                <span>Photo / Video / File</span>
+              </button>
+              <button
+                type="button"
+                disabled={generatingImage}
+                onClick={() => {
+                  setShowAttachMenu(false);
+                  void generateNovaPhoto(
+                    input.trim() ||
+                      (profile.novaMood === 'teacher'
+                        ? 'friendly portrait smiling at a study desk with books and laptop'
+                        : 'warm smiling candid selfie in soft daylight')
+                  );
+                }}
+                className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-800 transition hover:bg-slate-100 disabled:opacity-50 dark:text-slate-100 dark:hover:bg-slate-700/70"
+              >
+                <ImagePlus className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                <span>{generatingImage ? 'Creating photo…' : `AI Photo (${companionName})`}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAttachMenu(false);
+                  toggleLiveVoiceTalk();
+                }}
+                className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-800 transition hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-700/70"
+              >
+                <Phone className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <span>{listeningLive ? 'Stop Voice Call' : 'Live Voice Call'}</span>
+              </button>
+              {realVisible.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAttachMenu(false);
+                    void handleClearVisible();
+                  }}
+                  className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50 sm:hidden"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span>Clear visible chat</span>
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
         <div className="mx-auto flex max-w-3xl items-end gap-2">
-          <button
-            type="button"
-            disabled={uploading || sending || recording || profile.blocked}
-            onClick={() => fileInputRef.current?.click()}
-            title="Share photo, video, or audio with Nova"
-            aria-label="Share photo, video, or audio with Nova"
-            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            <Paperclip className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            disabled={uploading || sending || profile.blocked}
-            onClick={toggleRecording}
-            title={recording ? 'Stop & send voice note' : 'Record voice note for Nova'}
-            aria-label={recording ? 'Stop recording' : 'Record voice note'}
-            className={`flex h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-2xl px-3 text-xs font-medium transition disabled:opacity-40 ${
-              recording
-                ? 'bg-red-600 text-white hover:bg-red-700'
-                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-            }`}
-          >
-            {recording ? (
-              <>
-                <Square className="h-3.5 w-3.5 fill-current" />
+          {recording ? (
+            <div className="flex h-[42px] flex-1 items-center justify-between rounded-full border border-red-200 bg-red-50 px-4 dark:border-red-900/60 dark:bg-red-950/50">
+              <div className="flex items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-300">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-600" />
+                <span>Recording</span>
                 <span className="font-code">{recordSeconds}s</span>
-              </>
-            ) : (
-              <Mic className="h-4 w-4" />
-            )}
-          </button>
+              </div>
+              <button
+                type="button"
+                onClick={toggleRecording}
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-red-600 px-3 text-[11px] font-semibold text-white hover:bg-red-700"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>Send</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={uploading || sending || profile.blocked}
+                onClick={() => setShowAttachMenu((v) => !v)}
+                title="Attach media, AI photo, or call"
+                aria-label="More options"
+                className={`flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border transition disabled:opacity-40 ${
+                  showAttachMenu
+                    ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:border-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                }`}
+              >
+                {showAttachMenu ? <X className="h-4 w-4" /> : <Plus className="h-5 w-5" />}
+              </button>
 
-          <button
-            type="button"
-            disabled={uploading || sending || recording || profile.blocked}
-            onClick={toggleLiveVoiceTalk}
-            title={
-              listeningLive
-                ? 'Listening… click to stop'
-                : `Live voice talk with ${companionName} (${companionGender} voice)`
-            }
-            aria-label={listeningLive ? 'Stop live voice talk' : 'Live voice talk'}
-            className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl border transition disabled:opacity-40 ${
-              listeningLive
-                ? 'animate-pulse border-emerald-500 bg-emerald-600 text-white'
-                : 'border-slate-200 bg-slate-50 text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Phone className="h-4 w-4" />
-          </button>
+              <textarea
+                rows={1}
+                placeholder={profile.blocked ? 'Account paused' : `Message ${companionName}…`}
+                disabled={profile.blocked}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onFocus={() => {
+                  window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 180);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSend();
+                  }
+                }}
+                className="max-h-28 min-h-[42px] flex-1 resize-none rounded-3xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-base leading-snug text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800 sm:text-sm"
+              />
 
-          <button
-            type="button"
-            disabled={uploading || sending || generatingImage || recording || profile.blocked}
-            onClick={() =>
-              void generateNovaPhoto(
-                input.trim() ||
-                  (profile.novaMood === 'teacher'
-                    ? 'friendly portrait smiling at a study desk with books and laptop'
-                    : 'warm smiling candid selfie in soft daylight')
-              )
-            }
-            title={`Ask ${companionName} to send a generated photo`}
-            aria-label={`Generate photo from ${companionName}`}
-            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-indigo-700 transition hover:bg-indigo-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-300 dark:hover:bg-slate-700"
-          >
-            <ImagePlus className="h-4 w-4" />
-          </button>
-
-          <textarea
-            rows={1}
-            placeholder={
-              profile.blocked
-                ? 'Account paused'
-                : recording
-                  ? 'Recording voice note…'
-                  : `Message ${companionName} (${activeMoodObj.label})…`
-            }
-            disabled={profile.blocked || recording}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            className="max-h-32 min-h-[46px] flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
-          />
-          <button
-            type="submit"
-            disabled={!input.trim() || sending || uploading || recording || profile.blocked}
-            aria-label="Send message to Nova"
-            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl bg-indigo-700 text-white transition hover:bg-indigo-800 disabled:opacity-40"
-          >
-            <Send className="h-4 w-4" />
-          </button>
+              {input.trim() ? (
+                <button
+                  type="submit"
+                  disabled={sending || uploading || profile.blocked}
+                  aria-label="Send message to Nova"
+                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-indigo-700 text-white transition hover:bg-indigo-800 disabled:opacity-40"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={uploading || sending || profile.blocked}
+                  onClick={toggleRecording}
+                  title="Record voice note"
+                  aria-label="Record voice note"
+                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-indigo-700 text-white transition hover:bg-indigo-800 disabled:opacity-40"
+                >
+                  <Mic className="h-4 w-4" />
+                </button>
+              )}
+            </>
+          )}
         </div>
       </form>
 

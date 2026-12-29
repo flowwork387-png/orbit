@@ -16,11 +16,14 @@ import {
   arrayUnion,
   collection,
   doc,
+  onSnapshot,
   serverTimestamp,
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { logToRecycleBin } from '../lib/recycleBin';
 import { formatBytes, formatTime, MAX_MEDIA_BYTES } from '../lib/constants';
+import { formatLastSeen, isUserOnline } from '../lib/presence';
 import type { DirectChat, DirectMessage, UserProfile } from '../types';
 
 interface Props {
@@ -28,6 +31,7 @@ interface Props {
   chat: DirectChat;
   messages: DirectMessage[];
   onBack?: () => void;
+  onDeleteContact?: () => Promise<void>;
 }
 
 export const DirectChatView: React.FC<Props> = ({
@@ -35,6 +39,7 @@ export const DirectChatView: React.FC<Props> = ({
   chat,
   messages,
   onBack,
+  onDeleteContact,
 }) => {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -43,6 +48,7 @@ export const DirectChatView: React.FC<Props> = ({
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [confirmDeleteChat, setConfirmDeleteChat] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -55,6 +61,31 @@ export const DirectChatView: React.FC<Props> = ({
   const otherName = chat.participantNames[otherUid] || 'Orbit User';
   const otherCode = chat.participantCodes[otherUid] || '';
   const otherPhoto = chat.participantPhotos[otherUid] || '';
+
+  const [otherLastSeenMs, setOtherLastSeenMs] = useState<number>(0);
+  const [, setPresenceTick] = useState(0);
+
+  // Live online presence listener for the active contact
+  useEffect(() => {
+    setOtherLastSeenMs(0);
+    if (!/^ORB-[0-9A-F]{8}$/.test(otherCode)) return;
+    const unsub = onSnapshot(
+      doc(db, 'userDirectory', otherCode),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as { lastSeenMs?: number };
+        setOtherLastSeenMs(typeof data.lastSeenMs === 'number' ? data.lastSeenMs : 0);
+      },
+      () => {}
+    );
+    const tick = window.setInterval(() => setPresenceTick((t) => t + 1), 30_000);
+    return () => {
+      unsub();
+      window.clearInterval(tick);
+    };
+  }, [otherCode]);
+
+  const otherOnline = isUserOnline(otherLastSeenMs);
 
   const visibleMessages = messages.filter((m) => !m.deletedBy?.includes(profile.uid));
 
@@ -246,11 +277,25 @@ export const DirectChatView: React.FC<Props> = ({
     }
   };
 
-  const handleDeleteForMe = async (msgId: string) => {
-    const msgPath = `directChats/${chat.id}/messages/${msgId}`;
+  const handleDeleteForMe = async (msg: DirectMessage) => {
+    const msgPath = `directChats/${chat.id}/messages/${msg.id}`;
     try {
-      await updateDoc(doc(db, `directChats/${chat.id}/messages`, msgId), {
+      await updateDoc(doc(db, `directChats/${chat.id}/messages`, msg.id), {
         deletedBy: arrayUnion(profile.uid),
+      });
+      void logToRecycleBin({
+        itemType: 'direct_message',
+        originalPath: msgPath,
+        parentId: chat.id,
+        ownerUid: msg.senderId,
+        ownerName: msg.senderName,
+        ownerCode: msg.senderCode,
+        title: `Direct msg · ${msg.senderName} → ${otherName}`,
+        preview: msg.text || (msg.mediaType !== 'none' ? `[${msg.mediaType}] ${msg.mediaName}` : 'Deleted message'),
+        mediaType: msg.mediaType,
+        mediaUrl: msg.mediaUrl || '',
+        deletedByUid: profile.uid,
+        deletedByName: profile.displayName,
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, msgPath);
@@ -271,22 +316,72 @@ export const DirectChatView: React.FC<Props> = ({
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-sm font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-            {otherPhoto ? (
-              <img src={otherPhoto} alt={otherName} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
-            ) : (
-              otherName.slice(0, 2).toUpperCase()
+          <div className="relative h-10 w-10 shrink-0">
+            <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-slate-200 text-sm font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              {otherPhoto ? (
+                <img src={otherPhoto} alt={otherName} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+              ) : (
+                otherName.slice(0, 2).toUpperCase()
+              )}
+            </div>
+            {otherOnline && (
+              <span
+                aria-label="Online"
+                className="absolute bottom-0 right-0 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+              />
             )}
           </div>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
               {otherName}
             </h2>
-            <p className="font-code truncate text-[11px] text-slate-500 dark:text-slate-400">
-              {otherCode}
+            <p className="flex items-center gap-1.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+              {otherOnline ? (
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  Online
+                </span>
+              ) : (
+                <span>{formatLastSeen(otherLastSeenMs)}</span>
+              )}
+              <span className="opacity-40">·</span>
+              <span className="font-code truncate">{otherCode}</span>
             </p>
           </div>
         </div>
+        {onDeleteContact && (
+          <div className="shrink-0">
+            {confirmDeleteChat ? (
+              <div className="flex items-center gap-1.5">
+                <span className="hidden text-[11px] text-slate-500 sm:inline">Delete contact?</span>
+                <button
+                  type="button"
+                  onClick={() => void onDeleteContact()}
+                  className="rounded-lg bg-red-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-red-700"
+                >
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteChat(false)}
+                  className="rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteChat(true)}
+                title="Delete contact (moves to Admin Recycle Bin)"
+                aria-label="Delete contact"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       <div className="flex-1 overflow-y-auto px-4 py-5">
@@ -307,7 +402,7 @@ export const DirectChatView: React.FC<Props> = ({
                 {mine && (
                   <button
                     type="button"
-                    onClick={() => handleDeleteForMe(m.id)}
+                    onClick={() => void handleDeleteForMe(m)}
                     title="Delete for me"
                     aria-label="Delete message for me"
                     className="mb-1 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 opacity-0 transition hover:bg-slate-200/70 hover:text-red-600 group-hover:opacity-100 focus:opacity-100 dark:hover:bg-slate-800"
@@ -383,7 +478,7 @@ export const DirectChatView: React.FC<Props> = ({
                 {!mine && (
                   <button
                     type="button"
-                    onClick={() => handleDeleteForMe(m.id)}
+                    onClick={() => void handleDeleteForMe(m)}
                     title="Delete for me"
                     aria-label="Delete message for me"
                     className="mb-1 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 opacity-0 transition hover:bg-slate-200/70 hover:text-red-600 group-hover:opacity-100 focus:opacity-100 dark:hover:bg-slate-800"
@@ -413,10 +508,10 @@ export const DirectChatView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Rich media composer (photos, videos, audio voice notes) */}
+      {/* Sleek compact WhatsApp-style mobile composer */}
       <form
         onSubmit={handleSendText}
-        className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 pb-safe dark:border-slate-800 dark:bg-slate-900"
+        className="shrink-0 border-t border-slate-200 bg-white px-2.5 py-2 pb-safe dark:border-slate-800 dark:bg-slate-900 sm:px-4 sm:py-2.5"
       >
         <input
           ref={fileInputRef}
@@ -429,62 +524,76 @@ export const DirectChatView: React.FC<Props> = ({
           }}
         />
         <div className="mx-auto flex max-w-3xl items-end gap-2">
-          <button
-            type="button"
-            disabled={uploading || recording || profile.blocked}
-            onClick={() => fileInputRef.current?.click()}
-            title="Attach photo, video, or audio"
-            aria-label="Attach photo, video, or audio"
-            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            <Paperclip className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            disabled={uploading || profile.blocked}
-            onClick={toggleRecording}
-            title={recording ? 'Stop & send voice note' : 'Record voice note'}
-            aria-label={recording ? 'Stop recording' : 'Record voice note'}
-            className={`flex h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-2xl px-3.5 text-xs font-medium transition disabled:opacity-40 ${
-              recording
-                ? 'bg-red-600 text-white hover:bg-red-700'
-                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-            }`}
-          >
-            {recording ? (
-              <>
-                <Square className="h-3.5 w-3.5 fill-current" />
+          {recording ? (
+            <div className="flex h-[42px] flex-1 items-center justify-between rounded-full border border-red-200 bg-red-50 px-4 dark:border-red-900/60 dark:bg-red-950/50">
+              <div className="flex items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-300">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-600" />
+                <span>Recording</span>
                 <span className="font-code">{recordSeconds}s</span>
-              </>
-            ) : (
-              <Mic className="h-4 w-4" />
-            )}
-          </button>
+              </div>
+              <button
+                type="button"
+                onClick={toggleRecording}
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-red-600 px-3 text-[11px] font-semibold text-white hover:bg-red-700"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>Send</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={uploading || profile.blocked}
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach photo, video, or audio"
+                aria-label="Attach photo, video, or audio"
+                className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Paperclip className="h-4 w-4" />
+              </button>
 
-          <textarea
-            rows={1}
-            placeholder={recording ? 'Recording voice note…' : 'Message…'}
-            disabled={profile.blocked || recording}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSendText();
-              }
-            }}
-            className="max-h-32 min-h-[46px] flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
-          />
+              <textarea
+                rows={1}
+                placeholder="Message…"
+                disabled={profile.blocked}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onFocus={() => {
+                  window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 180);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSendText();
+                  }
+                }}
+                className="max-h-28 min-h-[42px] flex-1 resize-none rounded-3xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-base leading-snug text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800 sm:text-sm"
+              />
 
-          <button
-            type="submit"
-            disabled={!input.trim() || sending || recording || profile.blocked}
-            aria-label="Send message"
-            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl bg-indigo-700 text-white transition hover:bg-indigo-800 disabled:opacity-40"
-          >
-            <Send className="h-4 w-4" />
-          </button>
+              {input.trim() ? (
+                <button
+                  type="submit"
+                  disabled={sending || uploading || profile.blocked}
+                  aria-label="Send message"
+                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-indigo-700 text-white transition hover:bg-indigo-800 disabled:opacity-40"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={uploading || profile.blocked}
+                  onClick={toggleRecording}
+                  title="Record voice note"
+                  aria-label="Record voice note"
+                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-indigo-700 text-white transition hover:bg-indigo-800 disabled:opacity-40"
+                >
+                  <Mic className="h-4 w-4" />
+                </button>
+              )}
+            </>
+          )}
         </div>
       </form>
 

@@ -41,11 +41,12 @@ service cloud.firestore {
     // Entity validation blueprints
     function isValidDirectoryEntry(d) {
       return d.keys().hasAll(['uid', 'code', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['uid', 'code', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'code', 'displayName', 'photoURL', 'lastSeenMs', 'createdAt', 'updatedAt'])
         && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 && d.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && isValidCode(d.code)
         && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 40
         && d.photoURL is string && d.photoURL.size() <= 500
+        && (!('lastSeenMs' in d) || (d.lastSeenMs is number && d.lastSeenMs >= 0))
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -61,9 +62,11 @@ service cloud.firestore {
           'uid', 'code', 'displayName', 'email', 'photoURL', 'novaMood',
           'customMoodNote', 'userGender', 'onboardingComplete', 'novaName',
           'novaGender', 'novaAvatarUrl', 'novaAppearance', 'novaRefImageUrl',
-          'blocked', 'aboutUser', 'novaMemory', 'userTopic', 'adminGuidance',
+          'blocked', 'aboutUser', 'novaMemory', 'characterStory',
+          'autoPingEnabled', 'autoPingMinutes', 'lastAutoPingMs', 'adminAskedCharacter',
+          'userTopic', 'adminGuidance',
           'scheduledMessage', 'scheduledTopic', 'scheduledAtMs', 'scheduledSent',
-          'lastMessagePreview', 'lastChatAt', 'unreadAdminAlerts', 'createdAt', 'updatedAt'
+          'lastMessagePreview', 'lastChatAt', 'lastSeenMs', 'unreadAdminAlerts', 'createdAt', 'updatedAt'
         ])
         && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 && d.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && isValidCode(d.code)
@@ -82,6 +85,11 @@ service cloud.firestore {
         && d.blocked is bool
         && d.aboutUser is string && d.aboutUser.size() <= 3000
         && (!('novaMemory' in d) || (d.novaMemory is string && d.novaMemory.size() <= 4000))
+        && (!('characterStory' in d) || (d.characterStory is string && d.characterStory.size() <= 4000))
+        && (!('autoPingEnabled' in d) || d.autoPingEnabled is bool)
+        && (!('autoPingMinutes' in d) || (d.autoPingMinutes is number && d.autoPingMinutes >= 0 && d.autoPingMinutes <= 10080))
+        && (!('lastAutoPingMs' in d) || (d.lastAutoPingMs is number && d.lastAutoPingMs >= 0))
+        && (!('adminAskedCharacter' in d) || d.adminAskedCharacter is bool)
         && d.userTopic is string && d.userTopic.size() <= 300
         && d.adminGuidance is string && d.adminGuidance.size() <= 4000
         && d.scheduledMessage is string && d.scheduledMessage.size() <= 1000
@@ -90,6 +98,7 @@ service cloud.firestore {
         && d.scheduledSent is bool
         && d.lastMessagePreview is string && d.lastMessagePreview.size() <= 200
         && (!('lastChatAt' in d) || d.lastChatAt is timestamp)
+        && (!('lastSeenMs' in d) || (d.lastSeenMs is number && d.lastSeenMs >= 0))
         && d.unreadAdminAlerts is number && d.unreadAdminAlerts >= 0 && d.unreadAdminAlerts <= 10000
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
@@ -104,7 +113,7 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'id', 'participants', 'participantCodes', 'participantNames',
           'participantPhotos', 'lastMessageText', 'lastMessageSenderId',
-          'lastMessageType', 'createdAt', 'updatedAt'
+          'lastMessageType', 'deletedBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(d.id)
         && d.participants is list && d.participants.size() == 2
@@ -116,6 +125,7 @@ service cloud.firestore {
         && d.lastMessageText is string && d.lastMessageText.size() <= 200
         && d.lastMessageSenderId is string && d.lastMessageSenderId.size() <= 128
         && d.lastMessageType in ['text', 'image', 'video', 'audio']
+        && (!('deletedBy' in d) || (d.deletedBy is list && d.deletedBy.size() <= 2 && (d.deletedBy.size() == 0 || d.deletedBy[0] is string) && (d.deletedBy.size() < 2 || d.deletedBy[1] is string)))
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -141,8 +151,9 @@ service cloud.firestore {
         && d.mediaSize is number && d.mediaSize >= 0 && d.mediaSize <= 26214400
         && d.deletedBy is list && d.deletedBy.size() <= 2
         && (d.deletedBy.size() == 0 || d.deletedBy[0] is string)
-        && (!('deliveredTo' in d) || (d.deliveredTo is list && d.deliveredTo.size() <= 2 && (d.deliveredTo.size() == 0 || d.deliveredTo[0] is string)))
-        && (!('seenBy' in d) || (d.seenBy is list && d.seenBy.size() <= 2 && (d.seenBy.size() == 0 || d.seenBy[0] is string)))
+        && (d.deletedBy.size() < 2 || d.deletedBy[1] is string)
+        && (!('deliveredTo' in d) || (d.deliveredTo is list && d.deliveredTo.size() <= 2 && (d.deliveredTo.size() == 0 || d.deliveredTo[0] is string) && (d.deliveredTo.size() < 2 || d.deliveredTo[1] is string)))
+        && (!('seenBy' in d) || (d.seenBy is list && d.seenBy.size() <= 2 && (d.seenBy.size() == 0 || d.seenBy[0] is string) && (d.seenBy.size() < 2 || d.seenBy[1] is string)))
         && d.createdAt is timestamp;
     }
 
@@ -223,6 +234,33 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
 
+    function isValidRecycleBinItem(d) {
+      return d.keys().hasAll([
+          'itemType', 'originalPath', 'parentId', 'ownerUid', 'ownerName',
+          'ownerCode', 'title', 'preview', 'mediaType', 'mediaUrl',
+          'deletedByUid', 'deletedByName', 'deletedAtMs', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'itemType', 'originalPath', 'parentId', 'ownerUid', 'ownerName',
+          'ownerCode', 'title', 'preview', 'mediaType', 'mediaUrl',
+          'deletedByUid', 'deletedByName', 'deletedAtMs', 'createdAt'
+        ])
+        && d.itemType in ['contact', 'direct_message', 'nova_message']
+        && d.originalPath is string && d.originalPath.size() >= 1 && d.originalPath.size() <= 500
+        && d.parentId is string && d.parentId.size() <= 260
+        && d.ownerUid is string && d.ownerUid.size() <= 128
+        && d.ownerName is string && d.ownerName.size() <= 80
+        && d.ownerCode is string && d.ownerCode.size() <= 20
+        && d.title is string && d.title.size() <= 120
+        && d.preview is string && d.preview.size() <= 1000
+        && d.mediaType in ['none', 'image', 'video', 'audio']
+        && d.mediaUrl is string && d.mediaUrl.size() <= 500
+        && d.deletedByUid is string && d.deletedByUid.size() >= 1 && d.deletedByUid.size() <= 128
+        && d.deletedByName is string && d.deletedByName.size() <= 80
+        && d.deletedAtMs is number && d.deletedAtMs > 0
+        && d.createdAt is timestamp;
+    }
+
     // 1. Public safe code lookup directory (no PII)
     match /userDirectory/{code} {
       allow get: if isVerified() && isValidCode(code);
@@ -242,8 +280,8 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isOwner(existing().uid) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])) ||
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']))
+          (isOwner(existing().uid) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'lastSeenMs', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'lastSeenMs', 'updatedAt']))
         );
       allow delete: if isAdmin() && isValidCode(code);
     }
@@ -280,10 +318,18 @@ service cloud.firestore {
             'displayName', 'photoURL', 'novaMood', 'customMoodNote',
             'userGender', 'onboardingComplete', 'novaName', 'novaGender',
             'novaAvatarUrl', 'novaAppearance', 'novaRefImageUrl',
-            'novaMemory', 'lastMessagePreview', 'lastChatAt', 'unreadAdminAlerts', 'updatedAt'
+            'novaMemory', 'lastAutoPingMs', 'lastSeenMs', 'lastMessagePreview', 'lastChatAt', 'unreadAdminAlerts', 'updatedAt'
+          ])) ||
+          (isOwner(uid) && incoming().adminAskedCharacter == true && incoming().diff(existing()).affectedKeys().hasOnly([
+            'adminAskedCharacter', 'unreadAdminAlerts', 'updatedAt'
+          ])) ||
+          (isOwner(uid) && incoming().scheduledSent == true && incoming().diff(existing()).affectedKeys().hasOnly([
+            'scheduledSent', 'lastMessagePreview', 'lastChatAt', 'updatedAt'
           ])) ||
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'blocked', 'aboutUser', 'novaMemory', 'userTopic', 'adminGuidance',
+            'blocked', 'aboutUser', 'novaMemory', 'characterStory',
+            'autoPingEnabled', 'autoPingMinutes', 'lastAutoPingMs', 'adminAskedCharacter',
+            'userTopic', 'adminGuidance',
             'scheduledMessage', 'scheduledTopic', 'scheduledAtMs', 'scheduledSent',
             'lastMessagePreview', 'lastChatAt', 'unreadAdminAlerts', 'updatedAt'
           ]))
@@ -309,12 +355,14 @@ service cloud.firestore {
         && incoming().participants == existing().participants
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && request.auth.uid in existing().participants
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'participantNames', 'participantPhotos', 'lastMessageText',
-          'lastMessageSenderId', 'lastMessageType', 'updatedAt'
-        ]);
-      allow delete: if false;
+        && (
+          (request.auth.uid in existing().participants && incoming().diff(existing()).affectedKeys().hasOnly([
+            'participantNames', 'participantPhotos', 'lastMessageText',
+            'lastMessageSenderId', 'lastMessageType', 'deletedBy', 'updatedAt'
+          ])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['deletedBy', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(chatId);
 
       match /messages/{messageId} {
         allow get: if isVerified() && isValidId(chatId) && isValidId(messageId)
@@ -335,9 +383,11 @@ service cloud.firestore {
           && isValidDirectMessage(incoming())
           && incoming().senderId == existing().senderId
           && incoming().createdAt == existing().createdAt
-          && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participants
-          && incoming().diff(existing()).affectedKeys().hasOnly(['deletedBy', 'deliveredTo', 'seenBy']);
-        allow delete: if false;
+          && (
+            (request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participants && incoming().diff(existing()).affectedKeys().hasOnly(['deletedBy', 'deliveredTo', 'seenBy'])) ||
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['deletedBy']))
+          );
+        allow delete: if isAdmin() && isValidId(chatId) && isValidId(messageId);
       }
     }
 
@@ -448,6 +498,19 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['sent']);
       allow delete: if (isOwner(uid) || isAdmin()) && isValidId(uid) && isValidId(reminderId);
+    }
+
+    // 10. Admin Recycle Bin (soft-deleted contacts, direct messages, and Nova messages)
+    match /recycleBin/{itemId} {
+      allow get: if isAdmin() && isValidId(itemId);
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(itemId)
+        && isValidRecycleBinItem(incoming())
+        && incoming().deletedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(itemId);
     }
   }
 }

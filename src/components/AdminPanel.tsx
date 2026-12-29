@@ -42,12 +42,15 @@ import {
 } from '../lib/constants';
 import { StatusLights } from './StatusLights';
 import { NovaBrainWorkspace } from './NovaBrainWorkspace';
+import { RecycleBinView } from './RecycleBinView';
+import { formatLastSeen, isUserOnline } from '../lib/presence';
 import type {
   AdminQuestion,
   CoachMessage,
   GlobalConfig,
   NovaMessage,
   NovaMood,
+  RecycleBinItem,
   SearchSource,
   UserProfile,
 } from '../types';
@@ -65,7 +68,7 @@ interface Props {
   onLinkGoogle?: () => Promise<void>;
 }
 
-type AdminTab = 'users' | 'inbox' | 'ai' | 'security';
+type AdminTab = 'users' | 'inbox' | 'bin' | 'ai' | 'security';
 
 export const AdminPanel: React.FC<Props> = ({
   adminToken,
@@ -82,6 +85,7 @@ export const AdminPanel: React.FC<Props> = ({
   const [tab, setTab] = useState<AdminTab>(isGoogleLinked ? 'users' : 'ai');
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [questions, setQuestions] = useState<AdminQuestion[]>([]);
+  const [recycleItems, setRecycleItems] = useState<RecycleBinItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [novaMessages, setNovaMessages] = useState<NovaMessage[]>([]);
@@ -97,6 +101,7 @@ export const AdminPanel: React.FC<Props> = ({
   const [coachInput, setCoachInput] = useState('');
   const [busyAction, setBusyAction] = useState('');
   const [toast, setToast] = useState('');
+  const [listenerError, setListenerError] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   // Question replies
@@ -178,8 +183,12 @@ export const AdminPanel: React.FC<Props> = ({
           return (a.displayName || '').localeCompare(b.displayName || '');
         });
         setUsers(list);
+        setListenerError('');
       },
-      (err) => console.warn('Users listener:', err.message)
+      (err) => {
+        console.warn('Users listener:', err.message);
+        setListenerError(`Users load error: ${err.message}`);
+      }
     );
     return unsub;
   }, [isGoogleLinked]);
@@ -213,10 +222,36 @@ export const AdminPanel: React.FC<Props> = ({
         initial = false;
         setQuestions(list);
       },
-      (err) => console.warn('Admin questions listener:', err.message)
+      (err) => {
+        console.warn('Admin questions listener:', err.message);
+        setListenerError(`Admin Inbox error: ${err.message}`);
+      }
     );
     return unsub;
   }, [onNotify, isGoogleLinked]);
+
+  // Listen to Recycle Bin (soft-deleted contacts & messages)
+  useEffect(() => {
+    if (!isGoogleLinked) {
+      setRecycleItems([]);
+      return;
+    }
+    const q = query(
+      collection(db, 'recycleBin'),
+      orderBy('deletedAtMs', 'desc'),
+      limit(200)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setRecycleItems(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RecycleBinItem, 'id'>) }))
+        );
+      },
+      (err) => console.warn('Recycle bin listener:', err.message)
+    );
+    return unsub;
+  }, [isGoogleLinked]);
 
   const selectedUser = users.find((u) => u.uid === selectedUid) || null;
 
@@ -641,6 +676,7 @@ export const AdminPanel: React.FC<Props> = ({
             [
               { id: 'users', label: 'Users & Chats', icon: MessageSquareText },
               { id: 'inbox', label: openQuestionsCount > 0 ? `Brain & Inbox (${openQuestionsCount})` : 'Brain & Inbox', icon: Inbox },
+              { id: 'bin', label: recycleItems.length > 0 ? `Recycle Bin (${recycleItems.length})` : 'Recycle Bin', icon: Trash2 },
               { id: 'ai', label: 'Nova Test & Setup', icon: Activity },
               { id: 'security', label: 'Security', icon: KeyRound },
             ] as const
@@ -691,12 +727,28 @@ export const AdminPanel: React.FC<Props> = ({
         </div>
       )}
 
+      {listenerError && isGoogleLinked && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-5 py-2 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-200">
+          <span>
+            <strong>Firestore sync issue:</strong> {listenerError} — confirm you linked an authorized Admin Google email.
+          </span>
+          <button
+            type="button"
+            onClick={() => setListenerError('')}
+            className="rounded-lg border border-red-300 px-2 py-0.5 text-[10px] font-medium hover:bg-red-100 dark:border-red-800 dark:hover:bg-red-900/50"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Mobile Tab Bar */}
       <div className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900 md:hidden">
         {(
           [
             { id: 'users', label: 'Users' },
             { id: 'inbox', label: openQuestionsCount > 0 ? `Brain (${openQuestionsCount})` : 'Brain' },
+            { id: 'bin', label: recycleItems.length > 0 ? `Bin (${recycleItems.length})` : 'Bin' },
             { id: 'ai', label: 'Nova Test' },
             { id: 'security', label: 'Security' },
           ] as const
@@ -748,6 +800,7 @@ export const AdminPanel: React.FC<Props> = ({
                 )}
                 {filteredUsers.map((u) => {
                   const active = u.uid === selectedUid;
+                  const online = isUserOnline(u.lastSeenMs);
                   return (
                     <button
                       key={u.uid}
@@ -760,20 +813,32 @@ export const AdminPanel: React.FC<Props> = ({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-sm font-medium text-slate-900 dark:text-white">
-                          {u.displayName}
-                        </p>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            title={online ? 'Online' : formatLastSeen(u.lastSeenMs)}
+                            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                              online ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                            }`}
+                          />
+                          <p className="truncate text-sm font-medium text-slate-900 dark:text-white">
+                            {u.displayName}
+                          </p>
+                        </div>
                         {u.unreadAdminAlerts > 0 && (
                           <span className="font-code text-[11px] font-semibold text-amber-700 dark:text-amber-400">
                             {u.unreadAdminAlerts} ask
                           </span>
                         )}
                       </div>
-                      <p className="font-code mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="font-code mt-0.5 pl-4.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className={online ? 'font-medium text-emerald-600 dark:text-emerald-400' : ''}>
+                          {online ? 'Online' : formatLastSeen(u.lastSeenMs)}
+                        </span>
+                        {' · '}
                         {u.code} · {u.novaMood}{u.blocked ? ' · Blocked' : ''}
                       </p>
                       {u.lastMessagePreview && (
-                        <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
+                        <p className="mt-1 truncate pl-4.5 text-xs text-slate-500 dark:text-slate-400">
                           {u.lastMessagePreview}
                         </p>
                       )}
@@ -814,9 +879,21 @@ export const AdminPanel: React.FC<Props> = ({
                         <ArrowLeft className="h-5 w-5" />
                       </button>
                       <div>
-                        <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                          {selectedUser.displayName}
-                        </h2>
+                        <div className="flex items-center gap-2">
+                          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                            {selectedUser.displayName}
+                          </h2>
+                          {isUserOnline(selectedUser.lastSeenMs) ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                              Online
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {formatLastSeen(selectedUser.lastSeenMs)}
+                            </span>
+                          )}
+                        </div>
                         <p className="font-code text-xs text-slate-500 dark:text-slate-400">
                           {selectedUser.code} · Mood: {selectedUser.novaMood} · {novaMessages.length} msgs
                           {deletedCount > 0 ? ` · ${deletedCount} deleted by user` : ''}
@@ -1155,6 +1232,16 @@ export const AdminPanel: React.FC<Props> = ({
             onLinkGoogle={onLinkGoogle}
             onAnswerQuestion={answerQuestion}
             onDismissQuestion={dismissQuestion}
+            onNotifyToast={showToast}
+          />
+        )}
+
+        {/* RECYCLE BIN: Deleted contacts, direct messages, and Nova messages */}
+        {tab === 'bin' && (
+          <RecycleBinView
+            items={recycleItems}
+            isGoogleLinked={isGoogleLinked}
+            onLinkGoogle={onLinkGoogle}
             onNotifyToast={showToast}
           />
         )}

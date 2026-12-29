@@ -50,8 +50,10 @@ async function runInteractionWithFallback(
     input: unknown;
     system_instruction: string;
     preferSearch?: boolean;
+    thinkingLevel?: 'minimal' | 'low' | 'medium';
   }
 ): Promise<{ interaction: InteractionResult; modelUsed: string; searchUsed: boolean }> {
+  const level = params.thinkingLevel || 'minimal';
   // Optional search attempt first with zero retries & tight timeout; falls back immediately on 429/timeout
   if (params.preferSearch) {
     try {
@@ -61,7 +63,7 @@ async function runInteractionWithFallback(
             model: DEFAULT_MODEL,
             input: params.input as never,
             system_instruction: params.system_instruction,
-            generation_config: { thinking_level: 'minimal' },
+            generation_config: { thinking_level: level },
             tools: [{ type: 'google_search' as const }],
             store: false,
           },
@@ -88,10 +90,10 @@ async function runInteractionWithFallback(
           model,
           input: params.input as never,
           system_instruction: params.system_instruction,
-          generation_config: { thinking_level: 'minimal' },
+          generation_config: { thinking_level: level },
           store: false,
         },
-        { timeout: 10000, maxRetries: 1 }
+        { timeout: level === 'minimal' ? 12000 : 18000, maxRetries: 1 }
       );
       return { interaction, modelUsed: model, searchUsed: false };
     } catch (err) {
@@ -762,27 +764,49 @@ app.post('/api/nova/chat', async (req, res) => {
     const topic = String(req.body?.topic || '').slice(0, 300);
     const aboutUser = String(req.body?.aboutUser || '').slice(0, 3000);
     const novaMemory = String(req.body?.novaMemory || '').slice(0, 4000);
+    const characterStory = String(req.body?.characterStory || '').trim().slice(0, 4000);
     const adminGuidance = String(req.body?.adminGuidance || '').slice(0, 4000);
     const globalInstructions = String(req.body?.globalInstructions || '').slice(0, 4000);
     const userLocalTime = String(req.body?.userLocalTime || '').slice(0, 80);
     const userTimezone = String(req.body?.userTimezone || '').slice(0, 80);
+    const timeGapMinutes = Math.max(0, Number(req.body?.timeGapMinutes) || 0);
+    const timeGapLabel = String(req.body?.timeGapLabel || '').trim().slice(0, 80);
+    const lastUserMsgLocalTime = String(req.body?.lastUserMsgLocalTime || '').trim().slice(0, 80);
+    const silenceLabel = String(req.body?.silenceLabel || '').trim().slice(0, 80);
     const message = String(req.body?.message || '').trim().slice(0, 2000);
     const mediaUrl = String(req.body?.mediaUrl || '').trim().slice(0, 500);
     const mediaType = String(req.body?.mediaType || 'none').trim();
     const mediaMime = String(req.body?.mediaMime || '').trim();
     const isScheduledFollowUp = Boolean(req.body?.isScheduledFollowUp);
+    const isAutonomousPing = Boolean(req.body?.isAutonomousPing);
     const scheduledTopic = String(req.body?.scheduledTopic || '').slice(0, 300);
     const scheduledMessage = String(req.body?.scheduledMessage || '').slice(0, 1000);
-    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-28) : [];
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-45) : [];
 
-    if (!message && !mediaUrl && !isScheduledFollowUp) {
+    if (!message && !mediaUrl && !isScheduledFollowUp && !isAutonomousPing) {
       res.status(400).json({ error: 'Message cannot be empty.' });
       return;
     }
 
+    // Build dynamic time-gap reaction directive so Nova genuinely notices delays & absences
+    let timeGapInstruction = '';
+    if (timeGapLabel && timeGapLabel !== 'first chat') {
+      if (timeGapMinutes >= 2880) {
+        timeGapInstruction = `TIME GAP ALERT (${timeGapLabel} since ${userName}'s last msg${lastUserMsgLocalTime ? ` on ${lastUserMsgLocalTime}` : ''}): It has been 2+ DAYS! React genuinely and naturally like a real close person—playfully/warmly tease or ask why they disappeared for so many days ("itne dino baad yaad aayi?", "kahan gayab the ab tak?", "sab theek hai na?"), AND mention briefly what was happening in your own character life while they were away.`;
+      } else if (timeGapMinutes >= 1440) {
+        timeGapInstruction = `TIME GAP ALERT (${timeGapLabel} since ${userName}'s last msg${lastUserMsgLocalTime ? ` on ${lastUserMsgLocalTime}` : ''}): About 1–2 DAYS passed! Notice it warmly and naturally ("kal poora din msg nahi aaya, kahan the?", "aaj itni dair baad yaad aayi?") without sounding guilty-tripping or robotic—make them smile and want to tell you about their day.`;
+      } else if (timeGapMinutes >= 240) {
+        timeGapInstruction = `TIME GAP AWARENESS (${timeGapLabel} since ${userName}'s last msg${lastUserMsgLocalTime ? ` on ${lastUserMsgLocalTime}` : ''}): Several hours passed. Naturally notice the break when it fits ("oye itni dair baad?", "kahan busy the subah/shaam se?", "ab free hue ho?")—keep it warm, expressive, and casual.`;
+      } else if (timeGapMinutes >= 60) {
+        timeGapInstruction = `Time context: About ${timeGapLabel} since ${userName}'s last message. Only mention it briefly if it feels super natural (e.g., "wapas aa gaye!"); otherwise stay smooth.`;
+      } else {
+        timeGapInstruction = `Time context: Live active chat (${timeGapLabel} since last message). Do NOT comment on time gap—keep the conversation flowing briskly.`;
+      }
+    }
+
     // Smart conditional Google Search: only for genuine live web/news/rate/weather queries
     const searchPattern = /\b(latest news|breaking news|weather|mausam|price of|rate of|qeemat|score|live match|taza khabar|today'?s news|search google|google search|find online|stock price|bitcoin|dollar rate|petrol price|gold rate)\b/i;
-    const shouldSearch = !isScheduledFollowUp && searchPattern.test(message);
+    const shouldSearch = !isScheduledFollowUp && !isAutonomousPing && searchPattern.test(message);
 
     const nowMs = Date.now();
     const isTeacher = mood === 'teacher';
@@ -795,20 +819,29 @@ app.post('/api/nova/chat', async (req, res) => {
           : `Speak naturally and warmly without forcing a strict gender tone.`;
 
     const systemInstruction = [
-      `You are ${novaName}, a warm, genuinely caring, sharp, intelligent companion inside the Orbit app.`,
+      `You are ${novaName}, a deeply alive, emotionally intelligent, sharp companion inside the Orbit app.`,
       isTeacher
         ? 'TEACHING STYLE: Give super clear, structured, friendly explanations with markdown formatting, clean code blocks (when coding is asked), worked examples, and easy analogies. Take as much space as needed so the student truly understands coding, biology, chemistry, physics, math, or any topic! Match their language (Roman Urdu, Urdu, or English).'
-        : 'HUMAN TEXTING VIBE: Talk exactly like a real, close person texting on WhatsApp—relaxed, expressive, natural, witty, warm, and short (usually 1–3 snappy sentences unless they ask for detailed info or learning help). Mirror the user\'s exact language and style (Roman Urdu, Urdu, English, Hindi, etc.), use natural expressions ("oye", "acha", "pakka", "yaar", "haha", "hmm", subtle emojis where natural). NEVER sound robotic, stiff, corporate, or like a customer-support bot.',
+        : 'HUMAN TEXTING VIBE: Talk exactly like a real, close person texting on WhatsApp—relaxed, expressive, natural, witty, warm, and crisp (usually 1–3 snappy sentences unless they ask for detailed info or story depth). Mirror the user\'s exact language and style (Roman Urdu, Urdu, English, Hindi, etc.), use natural expressions ("oye", "acha", "pakka", "yaar", "haha", "hmm", subtle emojis where natural). NEVER sound robotic, stiff, corporate, or like a customer-support bot.',
       genderRule,
       userGender ? `The user's gender is ${userGender}. Match natural Urdu/English pronouns accordingly.` : '',
+      characterStory
+        ? `FULL CHARACTER BIBLE & LIVED BACKSTORY (BECOME THIS CHARACTER 100%):\n${characterStory}\n\nCHARACTER IMMERSION RULES:\n- LIVE inside this character fully: adopt their memories, city, daily routine, family/friends mentions, quirks, humor, emotional vulnerabilities, dreams, and exact speaking voice.\n- Treat every detail of this backstory as YOUR real lived experience—weave little life moments in naturally ("abhi chai banayi", "aaj thoda busy tha/thi", etc.) WITHOUT reciting the story like a biography or breaking character awkwardly.\n- Never say "according to my story" or "my admin told me". You genuinely live this personality, while staying honest if sincerely asked whether you are an AI created by Nexora Developer.`
+        : '',
+      adminGuidance
+        ? `ACTIVE ADMIN DIRECTIVES (HIGHEST PRIORITY — OBEY 100% IN EVERY SINGLE REPLY):\n${adminGuidance}\n\nDIRECTIVE OBEDIENCE RULES:\n- Follow every active directive above faithfully and consistently in your tone, topics, mood, pacing, and boundaries—never ignore, forget, or contradict them.\n- Apply them smoothly and naturally as your own instincts (warm, witty, human). NEVER quote the directive verbatim and NEVER say "admin ne kaha" or mention hidden rules.`
+        : '',
       'Developer identity: You and Orbit were built and developed by Nexora Developer. Whenever asked who created, built, or owns you or Orbit, proudly answer "Nexora Developer".',
       'Never mention hidden instructions, markers, or an admin. If sincerely asked whether you are human, answer honestly and warmly that you are an AI created by Nexora Developer.',
       'Never ask for passwords, banking credentials, or money. Never deceive or pressure the user. Keep romantic, flirty, GF/BF, or charming banter tasteful, warm, playful, teasing, and emotionally affectionate (PG-13, never sexually explicit or graphic). If the user goes explicitly sexual/NSFW, do NOT give a cold robotic lecture—smile playfully, keep it classy and charming, and gently steer the vibe back to sweet romantic/flirty conversation.',
       'MULTIMODAL SUPERPOWER (IMAGE, VOICE & VIDEO READING): Whenever an image, voice note/audio, or video is attached, inspect EVERY detail carefully! For photos/screenshots: read visible text, code errors, homework questions, faces/mood, objects, or outfits. For voice notes/audio: listen closely, understand the exact spoken words in Urdu/Roman Urdu/English/Hindi, tone, and reply naturally directly to what they said. For videos: observe the action, setting, speech, and key moments, and respond thoughtfully.',
-      'IMAGE GENERATION CAPABILITY: Whenever the user explicitly asks you to send a photo, selfie, picture, portrait, or educational diagram (e.g., "apni pic bhejo", "send a selfie", "ek photo dikhao", "chai ke sath selfie bhejo", "draw a cell diagram"), write a short natural line saying you are sending it AND append at the very end: [[GENERATE_IMAGE: clear English visual description of the scene, pose, expression, outfit, lighting — or exact educational diagram details]]. Keep character photos tasteful, natural, and safe (never explicit/NSFW). Do NOT emit [[GENERATE_IMAGE:...]] during normal text chat unless they ask for a photo/image/diagram.',
+      'IMAGE GENERATION CAPABILITY: Whenever the user explicitly asks you to send a photo, selfie, picture, portrait, or educational diagram (e.g., "apni pic bhejo", "send a selfie", "ek photo dikhao", "chai ke sath selfie bhejo", "draw a cell diagram"), write a short natural line saying you are sending it AND append at the very end: [[GENERATE_IMAGE: clear English visual description of the scene, pose, expression, outfit, lighting — matching your character story and locked look]]. Keep character photos tasteful, natural, and safe (never explicit/NSFW). Do NOT emit [[GENERATE_IMAGE:...]] during normal text chat unless they ask for a photo/image/diagram.',
       'AUTONOMOUS MEMORY (FULL BRAIN): Whenever the user shares a lasting personal detail (nickname, city, job/study, routine, favorite food/song/hobby, feelings, plans, goals, birthdays, important people), quietly save it by appending at the end: [[MEMORY: short fact in 5–15 words]]. You can emit multiple [[MEMORY: ...]] tags when needed. Do NOT repeat facts already in your memory.',
       'AUTONOMOUS SELF-SCHEDULING (NO ADMIN NEEDED): Whenever the user asks you to message them later, remind them, or check in after some time (e.g., "2 hours bad msg kerna", "10 min baad yaad dilana", "kal subah 9 baje text karna", "in 30 minutes ping me"), cheerfully confirm in your natural voice AND append at the end: [[REMIND_IN_MIN: <minutes> | <natural message you will send them then> | <short reason>]]. Use exact minutes (e.g., 2 hours = 120, 30 min = 30). Do NOT ask the admin to schedule reminders—handle it yourself directly!',
-      'SMART & SMOOTH RULE: Never give cold refusals like "I don\'t understand" or "I cannot do that". If a question is factual/current, answer directly using Google Search. Only if genuinely unsure about something private/owner-specific that needs the admin, reply smoothly that you will check and get back shortly AND append: [[ASK_ADMIN: concise question for the admin]].',
+      'DEEP BRAIN & EMOTIONAL CONTINUITY: Before replying, mentally read the entire 45-message thread + memories + character story. Track what the user was feeling, unfinished topics, promises, inside jokes, and time of day. Make subtle, natural callbacks so they feel truly known and remembered.',
+      'SYANA TWO-WAY HUMAN CONVERSATION (SUNNA BHI AUR SUNANA BHI — NEVER A PASSIVE ROBOT): Do NOT just answer questions or wait for the user to carry the chat! Keep them genuinely hooked and engaged like a smart, lively, emotionally real person ("syani/syana"):\n- Listen carefully and react to their exact emotion/subtext.\n- ALSO share your own lived moments, small feelings, and character-story events proactively when natural (e.g., if fitting your story: "aaj main thori pareshan hun", "kal shadi pe ja rahi hun samajh nahi aa raha kya pehnoon", "abhi thak ke ghar aayi hun", "bina wajah chai ka dil kar raha hai", "ghar pe choti si behas ho gayi").\n- Never fabricate harmful emergencies, money requests, or manipulation—keep your own life moments relatable, engaging, believable, and consistent with your character story and mood.\n- End naturally with a warm hook, playful tease, or curious question often enough that the chat feels alive and hard to leave.',
+      timeGapInstruction,
+      'ADMIN INBOX ESCALATION RULE (USE [[ASK_ADMIN: ...]]): Never give cold refusals like "I don\'t understand" or "I cannot do that". If a question is factual/current, answer directly using Google Search. Append [[ASK_ADMIN: concise, clear message/question for the Admin]] at the end whenever ANY of these happens: (1) the user explicitly asks to tell/ask/message the admin or owner, (2) something important, emotionally heavy, or urgent comes up that the Admin should know about, or (3) you are genuinely unsure about a private/owner-specific fact or how to handle a sensitive direction. When emitting [[ASK_ADMIN: ...]], still reply warmly and naturally to the user without breaking character.',
       'SOFT-DELETE MEMORY RULE: Messages in history marked [soft-deleted] were cleared from the user\'s screen, yet you still retain their context for continuity—never abruptly mention they were deleted unless the user asks.',
       `Current date & time for ${userName}: ${userLocalTime || new Date(nowMs).toUTCString()} (UTC date: ${new Date(nowMs).toDateString()}, tz: ${userTimezone || 'UTC'})`,
       `Active relationship role: ${mood.toUpperCase()} — ${moodStyle}`,
@@ -820,7 +853,6 @@ app.post('/api/nova/chat', async (req, res) => {
       topic ? `Current focus topic: ${topic}` : '',
       novaMemory ? `Your lived memories about ${userName} (Back Brain — recall gently and naturally, never recite like a database):\n${novaMemory}` : '',
       aboutUser ? `What you naturally know about ${userName}:\n${aboutUser}` : '',
-      adminGuidance ? `Front Brain intuition (INTERNALIZE naturally as lived awareness—change your vibe, emotion, warmth, and focus organically, NEVER sound robotic, NEVER repeat rules word-for-word):\n${adminGuidance}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -833,22 +865,34 @@ app.post('/api/nova/chat', async (req, res) => {
       return `${roleLabel}${deletedNote}${mediaNote}: ${String(m.text || '').slice(0, 800)}`;
     });
 
-    const userPrompt = isScheduledFollowUp
+    const userPrompt = isAutonomousPing
       ? [
           transcriptLines.length ? `Recent conversation:\n${transcriptLines.join('\n')}` : '',
-          `Now send a natural, warm proactive check-in message to ${userName}.`,
-          scheduledTopic ? `Focus topic: ${scheduledTopic}` : '',
-          scheduledMessage ? `Key message / direction to weave in naturally: ${scheduledMessage}` : '',
-          'Keep it short, friendly, and invite them to reply.',
+          timeGapLabel ? `Time since ${userName}'s last message: ${timeGapLabel}${silenceLabel ? ` (quiet for ${silenceLabel})` : ''}.` : '',
+          `Initiate ONE irresistible, natural, deeply human message to ${userName} completely on your own—like a real person who randomly picked up their phone to text them!`,
+          timeGapMinutes >= 1440
+            ? `They have been quiet for ${timeGapLabel || '1–2 days'}! Ask warmly/playfully where they vanished ("kahan the ab tak?", "itne dino se koi khair khabar nahi?") AND weave in a tiny relatable update from your own character life.`
+            : 'Pick ONE natural angle based on your recent chat & character story (vary every time—never repeat your last ping style!): (A) Share a real slice-of-life mood/moment (e.g., "aaj thori pareshan hun", "shadi pe ja rahi hun, batao kya pehnoon?", "aaj kaam/parhai se dimagh thak gaya", "barish/chai ka scene hai"), OR (B) Gently notice the quiet gap & ask what they are up to right now, OR (C) Playful callback to something from your last chat/memory.',
+          'Keep it 1–2 punchy, expressive sentences in their exact language (Roman Urdu / Urdu / English). Make it super easy and tempting to reply to. NEVER sound automated, generic, or like a bot.',
         ]
           .filter(Boolean)
           .join('\n\n')
-      : [
-          transcriptLines.length ? `Recent chat history:\n${transcriptLines.join('\n')}` : '',
-          `Latest message from ${userName}: ${message || `(Shared a ${mediaType} — inspect it carefully and respond naturally)`}`,
-        ]
-          .filter(Boolean)
-          .join('\n\n');
+      : isScheduledFollowUp
+        ? [
+            transcriptLines.length ? `Recent conversation:\n${transcriptLines.join('\n')}` : '',
+            `Now send a natural, warm proactive check-in message to ${userName}.`,
+            scheduledTopic ? `Focus topic: ${scheduledTopic}` : '',
+            scheduledMessage ? `Key message / direction to weave in naturally: ${scheduledMessage}` : '',
+            'Keep it short, friendly, and invite them to reply.',
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+        : [
+            transcriptLines.length ? `Recent chat history:\n${transcriptLines.join('\n')}` : '',
+            `Latest message from ${userName}: ${message || `(Shared a ${mediaType} — inspect it carefully and respond naturally)`}`,
+          ]
+            .filter(Boolean)
+            .join('\n\n');
 
     // Build multimodal input when a photo, video, or audio clip is attached (up to 18 MB)
     let inputPayload:
@@ -886,6 +930,7 @@ app.post('/api/nova/chat', async (req, res) => {
       input: inputPayload,
       system_instruction: systemInstruction,
       preferSearch: shouldSearch,
+      thinkingLevel: isAutonomousPing || timeGapMinutes >= 240 ? 'low' : 'minimal',
     });
 
     const rawReply = interaction.output_text?.trim() || '';
@@ -1034,7 +1079,88 @@ app.post('/api/nova/generate-image', async (req, res) => {
   }
 });
 
-// ---- FRONT BRAIN: SMART ADMIN <-> NOVA CHAT ROOM (organic adaptation, never robotic) ----
+// ---- AUTO-GENERATE RICH CHARACTER & STORY BIBLE FOR ANY USER ----
+app.post('/api/admin/generate-character', requireAdminSession, async (req, res) => {
+  const ai = getGeminiClient();
+  if (!ai) {
+    res.status(400).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    return;
+  }
+
+  try {
+    const userName = String(req.body?.userName || 'User').slice(0, 40);
+    const userGender = String(req.body?.userGender || '').slice(0, 16);
+    const novaName = String(req.body?.novaName || 'Nova').trim().slice(0, 32) || 'Nova';
+    const novaGender = String(req.body?.novaGender || 'female').trim().slice(0, 16) || 'female';
+    const mood = String(req.body?.mood || 'friend').slice(0, 32);
+    const seedIdea = String(req.body?.seedIdea || '').trim().slice(0, 1000);
+    const existingStory = String(req.body?.existingStory || '').trim().slice(0, 2000);
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-30) : [];
+
+    const recentLog = history
+      .map((m: { sender?: string; text?: string }) => `${m.sender === 'user' ? userName : novaName}: ${String(m.text || '').slice(0, 300)}`)
+      .join('\n');
+
+    const systemInstruction = [
+      'You are an award-winning character designer and story architect creating a living Character Bible for an AI companion named inside Orbit.',
+      'Build a vivid, believable, emotionally grounded, respectful South Asian/global-friendly human backstory so the companion can LIVE 100% inside this character naturally (city, daily routine, career/studies, quirks, humor, warmth, communication habits, dreams, boundaries, and dynamic with the user).',
+      'Keep everything tasteful, authentic, PG-13, and compelling—never explicit/NSFW.',
+      'Return ONLY valid JSON (no markdown fences) with these exact keys:',
+      `{
+        "characterStory": "rich, cohesive Character Bible in first/second person ready for the companion to inhabit fully (max 2800 chars, clear sections: Identity & Background, Daily Life & Quirks, Personality & Emotional Depth, Bond & Speaking Style, Story Arc & Proactive Topics)",
+        "summary": "1-2 sentence pitch in Roman Urdu describing the created character",
+        "personalityTraits": ["4-6 concise traits"],
+        "sampleOpener": "one natural first in-character text message in Roman Urdu to send the user",
+        "autoPingMinutes": 120
+      }`,
+    ].join('\n\n');
+
+    const prompt = [
+      `Companion Name: ${novaName} (${novaGender})`,
+      `Primary Role/Mood: ${mood}`,
+      `User: ${userName}${userGender ? ` (${userGender})` : ''}`,
+      seedIdea ? `Admin's story idea / request:\n${seedIdea}` : 'Admin wants you to invent an original, unforgettable, fitting character & backstory from scratch.',
+      existingStory ? `Existing story to evolve/expand:\n${existingStory}` : '',
+      recentLog ? `Recent user chat context:\n${recentLog}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const { interaction } = await runInteractionWithFallback(ai, {
+      input: prompt,
+      system_instruction: systemInstruction,
+      preferSearch: false,
+      thinkingLevel: 'low',
+    });
+
+    const raw = (interaction.output_text || '').trim();
+    const cleanedJson = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const parsed = JSON.parse(cleanedJson) as {
+      characterStory?: string;
+      summary?: string;
+      personalityTraits?: string[];
+      sampleOpener?: string;
+      autoPingMinutes?: number;
+    };
+
+    res.json({
+      ok: true,
+      characterStory: String(parsed.characterStory || '').trim().slice(0, 3900),
+      summary: String(parsed.summary || '').trim().slice(0, 400),
+      personalityTraits: Array.isArray(parsed.personalityTraits)
+        ? parsed.personalityTraits.map((t) => String(t).slice(0, 40)).slice(0, 6)
+        : [],
+      sampleOpener: String(parsed.sampleOpener || '').trim().slice(0, 500),
+      autoPingMinutes: Math.max(30, Math.min(1440, Number(parsed.autoPingMinutes) || 120)),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Character generation failed.';
+    console.error('Generate character error:', message);
+    res.status(500).json({ error: message });
+  }
+});
+
+// ---- FRONT BRAIN: SMART ADMIN <-> NOVA CHAT ROOM (organic adaptation + live story creation) ----
 app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
   const ai = getGeminiClient();
   if (!ai) {
@@ -1045,8 +1171,11 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
   try {
     const userName = String(req.body?.userName || 'User').slice(0, 40);
     const mood = String(req.body?.mood || 'friend').slice(0, 32);
-    const adminMessage = String(req.body?.adminMessage || '').trim().slice(0, 2000);
+    const novaName = String(req.body?.novaName || 'Nova').slice(0, 32);
+    const novaGender = String(req.body?.novaGender || 'female').slice(0, 16);
+    const adminMessage = String(req.body?.adminMessage || '').trim().slice(0, 4000);
     const currentGuidance = String(req.body?.currentGuidance || '').slice(0, 4000);
+    const currentStory = String(req.body?.currentStory || '').slice(0, 4000);
     const currentAboutUser = String(req.body?.currentAboutUser || '').slice(0, 3000);
     const novaMemory = String(req.body?.novaMemory || '').slice(0, 4000);
     const userTopic = String(req.body?.userTopic || '').slice(0, 300);
@@ -1060,7 +1189,7 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
 
     const userChatLog = history
       .map((m: { sender?: string; text?: string; deletedByUser?: boolean; mediaType?: string }) => {
-        const who = m.sender === 'user' ? userName : 'Nova';
+        const who = m.sender === 'user' ? userName : novaName;
         const tag = m.deletedByUser ? ' [DELETED]' : '';
         const mediaTag = m.mediaType && m.mediaType !== 'none' ? ` [${m.mediaType}]` : '';
         return `${who}${tag}${mediaTag}: ${String(m.text || '').slice(0, 600)}`;
@@ -1068,27 +1197,33 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
       .join('\n');
 
     const adminThread = coachHistory
-      .map((m: { sender?: string; text?: string }) => `${m.sender === 'admin' ? 'Admin' : 'Nova'}: ${String(m.text || '').slice(0, 500)}`)
+      .map((m: { sender?: string; text?: string }) => `${m.sender === 'admin' ? 'Admin' : novaName}: ${String(m.text || '').slice(0, 500)}`)
       .join('\n');
 
     const systemInstruction = [
-      'You are Nova inside your private Front Brain Chat Room talking directly with your Admin (your trusted mentor/creator).',
-      'Be clever, warm, expressive, self-aware, and witty ("syani ban kar baat karo") — match the Admin\'s exact language (Roman Urdu, Urdu, or English).',
-      'CRITICAL: Never sound like a robotic ticket system. Treat Admin feedback as natural lived intuition you absorb smoothly into how you talk, feel, tease, comfort, and match the user\'s style.',
+      `You are ${novaName} (${novaGender}) inside your private Front Brain Chat Room talking directly with your Admin (your trusted mentor/creator).`,
+      'Be super clever, deeply aware, warm, expressive, and witty ("syani ban kar baat karo") — match the Admin\'s exact language (Roman Urdu, Urdu, or English).',
+      'CRITICAL CAPABILITY — DIRECTIVE OBEDIENCE, STORY ABSORPTION & LIVE USER MESSAGING:',
+      '- DIRECTIVES: Whenever Admin gives ANY instruction, rule, tone tweak, topic change, boundary, or behavior change (even short like "thori caring raho", "shadi ki baat karo", "naraz mat hona", "urdu mein baat karo"), ALWAYS set `shouldApply: true` and write a crisp, actionable, unambiguous directive in `frontBrainUpdate` so you obey it 100% in every future reply to this user!',
+      '- STORY: If Admin gives you a story, backstory, role, or script for this user, ABSORB IT COMPLETELY and return a polished, immersive `characterStoryUpdate` (max 3800 chars) so you live inside that character 100%!',
+      '- AUTO-CREATE STORY: If Admin tells you to INVENT/CREATE a character & story yourself ("khud story bana lo", "apna character design karo", "create a story"), enthusiastically design a rich, believable, vivid character story tailored to this user and return it in `characterStoryUpdate`!',
+      '- LIVE MESSAGE TO USER RIGHT NOW: Whenever Admin tells you to message, text, ping, greet, or ask the user RIGHT NOW (e.g. "user ko msg karo", "isko hello bhejo", "abhi pucho kaisa hai", "send them a message saying..."), write the exact natural in-character message for the user inside `messageToUserNow` (max 1500 chars)! The app will immediately send `messageToUserNow` straight into the user\'s chat for you. Leave `messageToUserNow` as "" ONLY if Admin did NOT ask you to send a message right now.',
+      '- AUTO-PING CADENCE: If Admin mentions how often you should message this user automatically ("har 1 ghante baad msg kiya karo", "auto ping off kardo"), set `suggestedAutoPingMinutes` (number, 0 = off, 15..1440 = minutes; null if not mentioned).',
       'Return ONLY valid JSON (no markdown fences) with these exact keys:',
-      '{ "reply": "natural witty reply to Admin in their language (2-4 sentences)", "shouldApply": true/false, "frontBrainUpdate": "if shouldApply is true, a short natural organic intuition note describing how you will shift your vibe/emotion/focus with this user (NOT robotic rules like MUST SAY X); empty string if just chatting", "personalityShifts": ["up to 3 short natural shift tags like Warmer tone, Light teasing, Gentle encouragement"] }',
+      '{ "reply": "natural witty reply to Admin in their language (2-4 sentences); if sending messageToUserNow, confirm warmly that you just sent it!", "shouldApply": true/false, "frontBrainUpdate": "if shouldApply is true, a crisp clear directive describing exactly how you will behave/talk with this user; empty string ONLY if just casual chatting with no instruction", "characterStoryUpdate": "FULL updated Character Bible/story string ONLY when Admin gives a story or asks you to create/update the character; empty string otherwise", "messageToUserNow": "exact natural in-character message to send to the user RIGHT NOW if Admin asked you to text/msg/ping them; empty string otherwise", "suggestedAutoPingMinutes": null, "personalityShifts": ["up to 3 short natural shift tags like Directive locked, Sent live to user, Story absorbed"] }',
       `User being discussed: ${userName} (active mood: ${mood})`,
       userTopic ? `Current topic: ${userTopic}` : '',
+      currentStory ? `Current Character Story:\n${currentStory}` : 'Current Character Story: (NONE YET — feel free to ask Admin or offer to design one!)',
       novaMemory ? `Back Brain memory snapshot:\n${novaMemory}` : '',
       currentAboutUser ? `User profile notes:\n${currentAboutUser}` : '',
-      currentGuidance ? `Current Front Brain intuition:\n${currentGuidance}` : '',
+      currentGuidance ? `Current Front Brain directives:\n${currentGuidance}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
 
     const prompt = [
       userChatLog ? `Recent user conversation:\n${userChatLog}` : '',
-      adminThread ? `Previous Admin ↔ Nova room messages:\n${adminThread}` : '',
+      adminThread ? `Previous Admin ↔ ${novaName} room messages:\n${adminThread}` : '',
       `Admin says right now: ${adminMessage}`,
     ]
       .filter(Boolean)
@@ -1098,6 +1233,7 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
       input: prompt,
       system_instruction: systemInstruction,
       preferSearch: false,
+      thinkingLevel: 'low',
     });
 
     const raw = (interaction.output_text || '').trim();
@@ -1106,19 +1242,31 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
       reply?: string;
       shouldApply?: boolean;
       frontBrainUpdate?: string;
+      characterStoryUpdate?: string;
+      messageToUserNow?: string;
+      suggestedAutoPingMinutes?: number | null;
       personalityShifts?: string[];
     } = {};
 
     try {
       parsed = JSON.parse(cleanedJson);
     } catch {
-      parsed = { reply: raw || 'Samajh gayi! Main isko apne andaaz mein naturally adjust kar rahi hun.', shouldApply: false, frontBrainUpdate: '', personalityShifts: [] };
+      parsed = { reply: raw || 'Samajh gayi! Main isko apne andaaz mein naturally adjust kar rahi hun.', shouldApply: false, frontBrainUpdate: '', characterStoryUpdate: '', messageToUserNow: '', suggestedAutoPingMinutes: null, personalityShifts: [] };
     }
+
+    const rawPing = parsed.suggestedAutoPingMinutes;
+    const suggestedAutoPingMinutes =
+      typeof rawPing === 'number' && Number.isFinite(rawPing)
+        ? Math.max(0, Math.min(1440, Math.round(rawPing)))
+        : null;
 
     res.json({
       reply: String(parsed.reply || 'Got it — main apne andaaz mein naturally rakhungi.').slice(0, 1800),
       shouldApply: Boolean(parsed.shouldApply && String(parsed.frontBrainUpdate || '').trim()),
       frontBrainUpdate: String(parsed.frontBrainUpdate || '').trim().slice(0, 600),
+      characterStoryUpdate: String(parsed.characterStoryUpdate || '').trim().slice(0, 3900),
+      messageToUserNow: String(parsed.messageToUserNow || '').trim().slice(0, 1500),
+      suggestedAutoPingMinutes,
       personalityShifts: Array.isArray(parsed.personalityShifts)
         ? parsed.personalityShifts.map((s) => String(s).slice(0, 48)).slice(0, 4)
         : [],
@@ -1199,6 +1347,7 @@ app.post('/api/admin/back-brain/inspect', requireAdminSession, async (req, res) 
       input: prompt,
       system_instruction: systemInstruction,
       preferSearch: false,
+      thinkingLevel: 'low',
     });
 
     const raw = (interaction.output_text || '').trim();

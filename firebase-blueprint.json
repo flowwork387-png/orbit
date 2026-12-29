@@ -9,6 +9,7 @@
         "code": { "type": "string", "maxLength": 16, "pattern": "^ORB-[0-9A-F]{8}$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
         "photoURL": { "type": "string", "maxLength": 500 },
+        "lastSeenMs": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -39,6 +40,11 @@
         "blocked": { "type": "boolean" },
         "aboutUser": { "type": "string", "maxLength": 3000 },
         "novaMemory": { "type": "string", "maxLength": 4000 },
+        "characterStory": { "type": "string", "maxLength": 4000 },
+        "autoPingEnabled": { "type": "boolean" },
+        "autoPingMinutes": { "type": "number" },
+        "lastAutoPingMs": { "type": "number" },
+        "adminAskedCharacter": { "type": "boolean" },
         "userTopic": { "type": "string", "maxLength": 300 },
         "adminGuidance": { "type": "string", "maxLength": 4000 },
         "scheduledMessage": { "type": "string", "maxLength": 1000 },
@@ -47,6 +53,7 @@
         "scheduledSent": { "type": "boolean" },
         "lastMessagePreview": { "type": "string", "maxLength": 200 },
         "lastChatAt": { "type": "string", "format": "date-time" },
+        "lastSeenMs": { "type": "number" },
         "unreadAdminAlerts": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -71,6 +78,7 @@
         "lastMessageText": { "type": "string", "maxLength": 200 },
         "lastMessageSenderId": { "type": "string", "maxLength": 128 },
         "lastMessageType": { "type": "string", "enum": ["text", "image", "video", "audio"] },
+        "deletedBy": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -191,6 +199,32 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerUid", "message", "reason", "sendAtMs", "sent", "createdAt"]
+    },
+    "RecycleBinItem": {
+      "title": "Recycle Bin Item",
+      "description": "Soft-deleted contact, direct message, or Nova message retained for Admin review, restore, or permanent deletion.",
+      "type": "object",
+      "properties": {
+        "itemType": { "type": "string", "enum": ["contact", "direct_message", "nova_message"] },
+        "originalPath": { "type": "string", "maxLength": 500 },
+        "parentId": { "type": "string", "maxLength": 260 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "ownerCode": { "type": "string", "maxLength": 20 },
+        "title": { "type": "string", "maxLength": 120 },
+        "preview": { "type": "string", "maxLength": 1000 },
+        "mediaType": { "type": "string", "enum": ["none", "image", "video", "audio"] },
+        "mediaUrl": { "type": "string", "maxLength": 500 },
+        "deletedByUid": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 80 },
+        "deletedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "itemType", "originalPath", "parentId", "ownerUid", "ownerName",
+        "ownerCode", "title", "preview", "mediaType", "mediaUrl",
+        "deletedByUid", "deletedByName", "deletedAtMs", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -233,6 +267,10 @@
     "/novaReminders/{uid}/items/{reminderId}": {
       "schema": { "$ref": "#/entities/NovaReminder" },
       "description": "Self-scheduled proactive follow-up messages managed autonomously by Nova."
+    },
+    "/recycleBin/{itemId}": {
+      "schema": { "$ref": "#/entities/RecycleBinItem" },
+      "description": "Admin Recycle Bin containing soft-deleted contacts and messages."
     }
   }
 }

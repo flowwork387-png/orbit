@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Bell, Camera, Check, Copy, KeyRound, LogOut, Moon, Sparkles, Sun } from 'lucide-react';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db } from '../lib/firebase';
 import {
   getCompanionAvatar,
   getCompanionName,
@@ -36,6 +36,7 @@ export const SettingsView: React.FC<Props> = ({
   const [name, setName] = useState(profile.displayName);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [nameErr, setNameErr] = useState('');
   const [copied, setCopied] = useState(false);
   const [uploadingDp, setUploadingDp] = useState(false);
   const [dpErr, setDpErr] = useState('');
@@ -100,6 +101,7 @@ export const SettingsView: React.FC<Props> = ({
     if (!cleaned) return;
     setSaving(true);
     setSaved(false);
+    setNameErr('');
     try {
       await updateDoc(doc(db, 'users', profile.uid), {
         displayName: cleaned,
@@ -112,7 +114,8 @@ export const SettingsView: React.FC<Props> = ({
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${profile.uid}`);
+      setNameErr(err instanceof Error ? err.message : 'Could not save display name.');
+      console.error('Save name error:', err);
     } finally {
       setSaving(false);
     }
@@ -250,6 +253,7 @@ export const SettingsView: React.FC<Props> = ({
               {saving ? 'Saving…' : saved ? 'Saved' : 'Save name'}
             </button>
           </div>
+          {nameErr && <p className="text-xs font-medium text-red-600 dark:text-red-400">{nameErr}</p>}
         </form>
 
         {/* Companion Customization (GF/BF/Friend/Teacher + DP + Character Lock) */}

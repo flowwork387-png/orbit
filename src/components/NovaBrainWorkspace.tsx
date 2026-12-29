@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Brain,
   CheckCircle2,
+  Clock,
   Lock,
   MessageSquareText,
   RefreshCw,
   Send,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -23,6 +26,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { formatTime, NOVA_AVATAR_URL } from '../lib/constants';
+import { computeChatTimeGap, toMillis } from '../lib/timeGap';
+import { formatLastSeen, isUserOnline } from '../lib/presence';
 import type { AdminQuestion, CoachMessage, NovaMessage, UserProfile } from '../types';
 
 interface BackBrainSnapshot {
@@ -58,10 +63,20 @@ interface Props {
 }
 
 const QUICK_PROMPTS = [
+  'Iske liye khud ek zabardast character aur story bana lo',
   'Iska mood kaisa lag raha hai aaj?',
   'Thori soft aur funny ho jao iske saath',
-  'Isko gently appreciate aur motivate karo',
-  'Kya koi cheez notice hui jo mujhe pata honi chahiye?',
+  'Har 1 ghante baad khud msg kiya karo',
+];
+
+const AUTO_PING_OPTIONS = [
+  { value: 0, label: 'Off' },
+  { value: 30, label: 'Every 30 min' },
+  { value: 60, label: 'Every 1 hour' },
+  { value: 120, label: 'Every 2 hours' },
+  { value: 240, label: 'Every 4 hours' },
+  { value: 480, label: 'Every 8 hours' },
+  { value: 1440, label: 'Every 24 hours' },
 ];
 
 export const NovaBrainWorkspace: React.FC<Props> = ({
@@ -82,6 +97,16 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
   const [lastShifts, setLastShifts] = useState<string[]>([]);
   const [showBackBrainMobile, setShowBackBrainMobile] = useState(false);
 
+  // Character Story & Auto-Ping Studio state
+  const [showStoryStudio, setShowStoryStudio] = useState(false);
+  const [storyDraft, setStoryDraft] = useState('');
+  const [storySeed, setStorySeed] = useState('');
+  const [savingStory, setSavingStory] = useState(false);
+  const [generatingStory, setGeneratingStory] = useState(false);
+  const [sendingAutoPingNow, setSendingAutoPingNow] = useState(false);
+  const [autoPingEnabledDraft, setAutoPingEnabledDraft] = useState(true);
+  const [autoPingMinutesDraft, setAutoPingMinutesDraft] = useState(120);
+
   // Strictly READ-ONLY Back Brain snapshot state
   const [backBrain, setBackBrain] = useState<BackBrainSnapshot | null>(null);
   const [backBrainMeta, setBackBrainMeta] = useState<{
@@ -93,6 +118,8 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
   const [backBrainError, setBackBrainError] = useState('');
 
   const endRef = useRef<HTMLDivElement>(null);
+  const guidanceRef = useRef<string>('');
+  const lastRoomUidRef = useRef<string | null>(null);
 
   // Auto-select first user with an open question, otherwise first user
   useEffect(() => {
@@ -108,6 +135,27 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
   const selectedUser = users.find((u) => u.uid === selectedUid) || null;
   const userQuestions = questions.filter((q) => q.userUid === selectedUid);
   const openUserQuestions = userQuestions.filter((q) => q.status === 'open');
+
+  // Keep Story Studio drafts and live guidance ref synced when switching users or when Firestore refreshes
+  useEffect(() => {
+    setStoryDraft(selectedUser?.characterStory || '');
+    setAutoPingEnabledDraft(selectedUser?.autoPingEnabled ?? true);
+    setAutoPingMinutesDraft(
+      typeof selectedUser?.autoPingMinutes === 'number' ? selectedUser.autoPingMinutes : 120
+    );
+    if (lastRoomUidRef.current !== (selectedUser?.uid || null)) {
+      lastRoomUidRef.current = selectedUser?.uid || null;
+      guidanceRef.current = (selectedUser?.adminGuidance || '').trim();
+    } else if ((selectedUser?.adminGuidance || '').trim().length >= guidanceRef.current.length) {
+      guidanceRef.current = (selectedUser?.adminGuidance || '').trim();
+    }
+  }, [
+    selectedUser?.uid,
+    selectedUser?.characterStory,
+    selectedUser?.autoPingEnabled,
+    selectedUser?.autoPingMinutes,
+    selectedUser?.adminGuidance,
+  ]);
 
   // Subscribe to selected user's chat log + Front Brain room thread
   useEffect(() => {
@@ -185,8 +233,11 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
         body: JSON.stringify({
           userName: selectedUser.displayName,
           mood: selectedUser.novaMood,
+          novaName: selectedUser.novaName || 'Nova',
+          novaGender: selectedUser.novaGender || 'female',
           adminMessage: text,
-          currentGuidance: selectedUser.adminGuidance || '',
+          currentGuidance: guidanceRef.current || selectedUser.adminGuidance || '',
+          currentStory: selectedUser.characterStory || '',
           currentAboutUser: selectedUser.aboutUser || '',
           novaMemory: selectedUser.novaMemory || '',
           userTopic: selectedUser.userTopic || '',
@@ -196,7 +247,7 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
             deletedByUser: m.deletedByUser,
             mediaType: m.mediaType || 'none',
           })),
-          coachHistory: roomMessages.slice(-20).map((c) => ({
+          coachHistory: roomMessages.slice(-24).map((c) => ({
             sender: c.sender,
             text: c.text,
           })),
@@ -207,6 +258,9 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
         reply?: string;
         shouldApply?: boolean;
         frontBrainUpdate?: string;
+        characterStoryUpdate?: string;
+        messageToUserNow?: string;
+        suggestedAutoPingMinutes?: number | null;
         personalityShifts?: string[];
         error?: string;
       };
@@ -214,29 +268,275 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
         throw new Error(data.error || 'Nova could not reply right now.');
       }
 
-      // If Nova absorbed organic intuition from Admin's feedback, smoothly fold it into Front Brain
+      const userUpdates: Record<string, unknown> = {};
+      const shifts: string[] = [...(data.personalityShifts || [])];
+
+      // Append directives safely using guidanceRef so rapid back-to-back instructions never overwrite each other
       if (data.shouldApply && data.frontBrainUpdate) {
-        const prev = (selectedUser.adminGuidance || '').trim();
-        const combined = prev ? `${prev}\n• ${data.frontBrainUpdate}` : `• ${data.frontBrainUpdate}`;
-        await updateDoc(doc(db, 'users', selectedUser.uid), {
-          adminGuidance: combined.slice(-3800),
-          updatedAt: serverTimestamp(),
+        const prev = (guidanceRef.current || selectedUser.adminGuidance || '').trim();
+        const combined = (prev ? `${prev}\n• ${data.frontBrainUpdate}` : `• ${data.frontBrainUpdate}`).slice(-3800);
+        guidanceRef.current = combined;
+        userUpdates.adminGuidance = combined;
+        if (!shifts.some((s) => s.toLowerCase().includes('directive'))) {
+          shifts.unshift('Directive locked');
+        }
+      }
+
+      // If Admin gave or asked Nova to create a full character story, save it straight into users/{uid}!
+      const newStory = (data.characterStoryUpdate || '').trim();
+      if (newStory) {
+        userUpdates.characterStory = newStory.slice(0, 3900);
+        setStoryDraft(newStory.slice(0, 3900));
+        if (!shifts.includes('Character story saved')) shifts.unshift('Character story saved');
+      }
+
+      // Apply auto-ping interval if Admin requested a cadence
+      if (typeof data.suggestedAutoPingMinutes === 'number' && Number.isFinite(data.suggestedAutoPingMinutes)) {
+        const clamped = Math.max(0, Math.min(1440, Math.round(data.suggestedAutoPingMinutes)));
+        userUpdates.autoPingMinutes = clamped;
+        userUpdates.autoPingEnabled = clamped > 0;
+        setAutoPingMinutesDraft(clamped);
+        setAutoPingEnabledDraft(clamped > 0);
+        shifts.push(clamped > 0 ? `Auto-ping: ${clamped}m` : 'Auto-ping: Off');
+      }
+
+      // LIVE SEND TO USER RIGHT NOW when Admin asks Nova to text/msg/ping the user
+      const liveMsg = (data.messageToUserNow || '').trim().slice(0, 1500);
+      let sentLiveToUser = false;
+      if (liveMsg) {
+        await addDoc(collection(db, `novaChats/${selectedUser.uid}/messages`), {
+          ownerUid: selectedUser.uid,
+          sender: 'nova',
+          text: liveMsg,
+          mood: selectedUser.novaMood,
+          sources: [],
+          mediaType: 'none',
+          mediaUrl: '',
+          mediaName: '',
+          mediaMime: '',
+          mediaSize: 0,
+          deletedByUser: false,
+          needsAdminHelp: false,
+          createdAt: serverTimestamp(),
         });
-        setLastShifts(data.personalityShifts || []);
-        onNotifyToast('Nova naturally updated her Front Brain.');
+        userUpdates.lastMessagePreview = liveMsg.slice(0, 180);
+        userUpdates.lastAutoPingMs = Date.now();
+        userUpdates.lastChatAt = serverTimestamp();
+        sentLiveToUser = true;
+        if (!shifts.includes('Sent live to user')) shifts.unshift('Sent live to user');
+      }
+
+      const savedAnything = Object.keys(userUpdates).length > 0;
+      if (savedAnything) {
+        userUpdates.updatedAt = serverTimestamp();
+        await updateDoc(doc(db, 'users', selectedUser.uid), userUpdates);
+        setLastShifts(shifts.slice(0, 5));
+        onNotifyToast(
+          sentLiveToUser
+            ? `Message sent live to ${selectedUser.displayName}!`
+            : newStory
+              ? 'Character story updated & locked in!'
+              : 'Directive saved & active in Front Brain!'
+        );
       }
 
       await addDoc(collection(db, `adminNotes/${selectedUser.uid}/coachMessages`), {
         userUid: selectedUser.uid,
         sender: 'nova',
-        text: data.reply.slice(0, 6000),
-        savedAsGuidance: Boolean(data.shouldApply && data.frontBrainUpdate),
+        text: (
+          sentLiveToUser
+            ? `${data.reply}\n\n> **Sent live to ${selectedUser.displayName}:** ${liveMsg}`
+            : data.reply
+        ).slice(0, 6000),
+        savedAsGuidance: savedAnything,
         createdAt: serverTimestamp(),
       });
     } catch (err) {
       onNotifyToast(err instanceof Error ? err.message : 'Message failed.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleSaveCharacterStory = async () => {
+    if (!selectedUser || savingStory) return;
+    setSavingStory(true);
+    try {
+      const clampedMins = Math.max(0, Math.min(1440, Math.round(Number(autoPingMinutesDraft) || 0)));
+      const enabled = Boolean(autoPingEnabledDraft && clampedMins > 0);
+      await updateDoc(doc(db, 'users', selectedUser.uid), {
+        characterStory: storyDraft.trim().slice(0, 3900),
+        autoPingEnabled: enabled,
+        autoPingMinutes: clampedMins,
+        updatedAt: serverTimestamp(),
+      });
+      onNotifyToast('Character story & auto-ping settings saved!');
+    } catch (err) {
+      onNotifyToast(err instanceof Error ? err.message : 'Could not save story.');
+    } finally {
+      setSavingStory(false);
+    }
+  };
+
+  const handleAutoGenerateCharacter = async (seedOverride?: string, questionToClose?: AdminQuestion) => {
+    if (!selectedUser || generatingStory) return;
+    setGeneratingStory(true);
+    try {
+      const res = await fetch('/api/admin/generate-character', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          userName: selectedUser.displayName,
+          userGender: selectedUser.userGender || '',
+          novaName: selectedUser.novaName || 'Nova',
+          novaGender: selectedUser.novaGender || 'female',
+          mood: selectedUser.novaMood,
+          seedIdea: (seedOverride ?? storySeed).trim(),
+          existingStory: storyDraft.trim(),
+          history: userMessages.slice(-30).map((m) => ({
+            sender: m.sender,
+            text: m.text,
+          })),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        characterStory?: string;
+        summary?: string;
+        personalityTraits?: string[];
+        sampleOpener?: string;
+        autoPingMinutes?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.characterStory) {
+        throw new Error(data.error || 'Could not generate character story.');
+      }
+
+      const nextStory = data.characterStory.slice(0, 3900);
+      const nextPingMins = data.autoPingMinutes || 120;
+      await updateDoc(doc(db, 'users', selectedUser.uid), {
+        characterStory: nextStory,
+        autoPingEnabled: true,
+        autoPingMinutes: nextPingMins,
+        updatedAt: serverTimestamp(),
+      });
+      setStoryDraft(nextStory);
+      setStorySeed('');
+      setAutoPingEnabledDraft(true);
+      setAutoPingMinutesDraft(nextPingMins);
+      setShowStoryStudio(true);
+      setLastShifts(data.personalityTraits?.slice(0, 4) || ['Character story ready']);
+
+      const roomSummary = [
+        `**New Character & Story Created!**`,
+        data.summary || 'Maine is user ke liye ek full immersive character design kar liya hai.',
+        data.sampleOpener ? `**Sample opener:** "${data.sampleOpener}"` : '',
+        `*(Auto-ping har ${nextPingMins} min par active hai.)*`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      await addDoc(collection(db, `adminNotes/${selectedUser.uid}/coachMessages`), {
+        userUid: selectedUser.uid,
+        sender: 'nova',
+        text: roomSummary.slice(0, 6000),
+        savedAsGuidance: true,
+        createdAt: serverTimestamp(),
+      });
+
+      if (questionToClose) {
+        await onAnswerQuestion(
+          questionToClose,
+          false,
+          data.summary || 'Auto-generated character story saved.'
+        );
+      }
+      onNotifyToast('Character & story auto-created and saved!');
+    } catch (err) {
+      onNotifyToast(err instanceof Error ? err.message : 'Character generation failed.');
+    } finally {
+      setGeneratingStory(false);
+    }
+  };
+
+  const handleSendCheckInNow = async () => {
+    if (!selectedUser || sendingAutoPingNow) return;
+    setSendingAutoPingNow(true);
+    try {
+      const compName = selectedUser.novaName || 'Nova';
+      const gap = computeChatTimeGap(userMessages, toMillis(selectedUser.createdAt));
+      const res = await fetch('/api/nova/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userName: selectedUser.displayName,
+          userGender: selectedUser.userGender || '',
+          novaName: compName,
+          novaGender: selectedUser.novaGender || 'female',
+          novaAppearance: selectedUser.novaAppearance || '',
+          mood: selectedUser.novaMood,
+          customMoodNote: selectedUser.customMoodNote || '',
+          topic: selectedUser.userTopic || '',
+          aboutUser: selectedUser.aboutUser || '',
+          novaMemory: selectedUser.novaMemory || '',
+          characterStory: storyDraft.trim() || selectedUser.characterStory || '',
+          adminGuidance: selectedUser.adminGuidance || '',
+          userLocalTime: new Date().toLocaleString('en-US', {
+            weekday: 'short',
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          userTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+          timeGapMinutes: gap.timeGapMinutes,
+          timeGapLabel: gap.timeGapLabel,
+          lastUserMsgLocalTime: gap.lastUserMsgLocalTime,
+          silenceLabel: gap.silenceLabel,
+          history: userMessages.slice(-45).map((m) => ({
+            sender: m.sender,
+            text: m.text,
+            mediaType: m.mediaType || 'none',
+            deletedByUser: m.deletedByUser,
+          })),
+          isAutonomousPing: true,
+        }),
+      });
+      const data = (await res.json()) as { reply?: string; error?: string };
+      if (!res.ok || !data.reply) {
+        throw new Error(data.error || 'Could not generate proactive check-in.');
+      }
+
+      await addDoc(collection(db, `novaChats/${selectedUser.uid}/messages`), {
+        ownerUid: selectedUser.uid,
+        sender: 'nova',
+        text: data.reply.slice(0, 6000),
+        mood: selectedUser.novaMood,
+        sources: [],
+        mediaType: 'none',
+        mediaUrl: '',
+        mediaName: '',
+        mediaMime: '',
+        mediaSize: 0,
+        deletedByUser: false,
+        needsAdminHelp: false,
+        createdAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'users', selectedUser.uid), {
+        lastAutoPingMs: Date.now(),
+        lastMessagePreview: data.reply.slice(0, 180),
+        lastChatAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      onNotifyToast(`${compName} sent a proactive message to ${selectedUser.displayName}!`);
+    } catch (err) {
+      onNotifyToast(err instanceof Error ? err.message : 'Check-in failed.');
+    } finally {
+      setSendingAutoPingNow(false);
     }
   };
 
@@ -336,6 +636,7 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
           {users.map((u) => {
             const openCnt = questions.filter((q) => q.userUid === u.uid && q.status === 'open').length;
             const active = selectedUid === u.uid;
+            const online = isUserOnline(u.lastSeenMs);
             return (
               <button
                 key={u.uid}
@@ -348,9 +649,17 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
                 }`}
               >
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold">{u.displayName}</p>
-                  <p className="truncate font-code text-[10px] text-slate-500">
-                    {u.novaMood} · {u.code}
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      title={online ? 'Online' : formatLastSeen(u.lastSeenMs)}
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        online ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                      }`}
+                    />
+                    <p className="truncate text-xs font-semibold">{u.displayName}</p>
+                  </div>
+                  <p className="truncate pl-3.5 font-code text-[10px] text-slate-500">
+                    {online ? 'Online' : u.novaMood} · {u.code}
                   </p>
                 </div>
                 {openCnt > 0 && (
@@ -393,15 +702,151 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowBackBrainMobile((v) => !v)}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 lg:hidden"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                <span>Back Brain</span>
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowStoryStudio((v) => !v)}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 text-[11px] font-medium transition ${
+                    showStoryStudio
+                      ? 'border-indigo-400 bg-indigo-50 text-indigo-800 dark:border-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-200'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>
+                    {selectedUser.characterStory ? 'Story Active' : 'Story & Ping'}
+                    {(selectedUser.adminGuidance || '').trim()
+                      ? ` (${(selectedUser.adminGuidance || '').split('\n').filter((l) => l.trim()).length})`
+                      : ''}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBackBrainMobile((v) => !v)}
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 lg:hidden"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>Back Brain</span>
+                </button>
+              </div>
             </header>
+
+            {/* Expandable Character Story & Autonomous Messaging Studio */}
+            {showStoryStudio && (
+              <section className="shrink-0 space-y-3 border-b border-indigo-100 bg-indigo-50/40 p-4 dark:border-indigo-950 dark:bg-slate-900/90">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                      <BookOpen className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <span>Character Story &amp; Auto-Ping Studio</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Paste a full backstory so {selectedUser.novaName || 'Nova'} lives in character 100%, or let AI create one.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={sendingAutoPingNow}
+                      onClick={() => void handleSendCheckInNow()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>{sendingAutoPingNow ? 'Sending…' : 'Send Check-In Now'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowStoryStudio(false)}
+                      className="rounded-lg px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+
+                {/* One-click AI Character Generator */}
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={storySeed}
+                    onChange={(e) => setStorySeed(e.target.value)}
+                    placeholder="Optional idea (e.g. Lahore ki software student, caring, funny, coffee lover)…"
+                    className="min-h-[38px] flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={generatingStory}
+                    onClick={() => void handleAutoGenerateCharacter()}
+                    className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-indigo-700 px-3.5 text-[11px] font-medium text-white transition hover:bg-indigo-800 disabled:opacity-50"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" />
+                    <span>{generatingStory ? 'Creating Story…' : 'Auto-Create Story'}</span>
+                  </button>
+                </div>
+
+                <textarea
+                  value={storyDraft}
+                  onChange={(e) => setStoryDraft(e.target.value)}
+                  maxLength={3900}
+                  rows={4}
+                  placeholder="Write or paste the full character story & backstory here…"
+                  className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-900 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={autoPingEnabledDraft}
+                        onChange={(e) => setAutoPingEnabledDraft(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-indigo-600"
+                      />
+                      <Clock className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      <span>Auto-message</span>
+                    </label>
+                    <select
+                      value={autoPingMinutesDraft}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setAutoPingMinutesDraft(val);
+                        setAutoPingEnabledDraft(val > 0);
+                      }}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    >
+                      {AUTO_PING_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-[10px] text-slate-400">
+                      {storyDraft.length}/3900
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingStory}
+                    onClick={() => void handleSaveCharacterStory()}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-[11px] font-medium text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-700"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>{savingStory ? 'Saving…' : 'Save Story & Ping'}</span>
+                  </button>
+                </div>
+
+                {(selectedUser.adminGuidance || '').trim() && (
+                  <div className="rounded-xl border border-indigo-200/80 bg-white/80 p-3 dark:border-indigo-900/60 dark:bg-slate-950/50">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
+                      Active Directives ({(selectedUser.adminGuidance || '').split('\n').filter((l) => l.trim()).length})
+                    </p>
+                    <p className="max-h-24 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
+                      {selectedUser.adminGuidance}
+                    </p>
+                  </div>
+                )}
+              </section>
+            )}
 
             <div className="flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
               {/* Open flagged questions from Nova inside this room */}
@@ -432,6 +877,15 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
                     {q.question}
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={generatingStory}
+                      onClick={() => void handleAutoGenerateCharacter('', q)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      <Wand2 className="h-3 w-3" />
+                      <span>{generatingStory ? 'Creating…' : 'Auto-Create Character & Story'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -766,6 +1220,18 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
                   </ul>
                 )}
               </section>
+
+              {/* Active Character Story (read-only preview inside Back Brain panel) */}
+              {selectedUser.characterStory && (
+                <section>
+                  <h4 className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Active Character Story
+                  </h4>
+                  <p className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-2.5 text-[11px] leading-relaxed text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+                    {selectedUser.characterStory}
+                  </p>
+                </section>
+              )}
 
               {/* Current Front Brain intuition (read-only view inside Back Brain panel) */}
               {selectedUser.adminGuidance && (

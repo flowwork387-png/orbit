@@ -46,6 +46,11 @@ export interface UserProfile {
   blocked: boolean;
   aboutUser: string;
   novaMemory?: string;
+  characterStory?: string;
+  autoPingEnabled?: boolean;
+  autoPingMinutes?: number;
+  lastAutoPingMs?: number;
+  adminAskedCharacter?: boolean;
   userTopic: string;
   adminGuidance: string;
   scheduledMessage: string;
@@ -54,6 +59,7 @@ export interface UserProfile {
   scheduledSent: boolean;
   lastMessagePreview: string;
   lastChatAt?: unknown;
+  lastSeenMs?: number;
   unreadAdminAlerts: number;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -64,6 +70,7 @@ export interface UserDirectoryEntry {
   code: string;
   displayName: string;
   photoURL: string;
+  lastSeenMs?: number;
 }
 
 export interface DirectChat {
@@ -75,6 +82,7 @@ export interface DirectChat {
   lastMessageText: string;
   lastMessageSenderId: string;
   lastMessageType: 'text' | 'image' | 'video' | 'audio';
+  deletedBy?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -151,4 +159,24 @@ export interface GlobalConfig {
   defaultMood: NovaMood;
   followUpMinutes: number;
   updatedAt?: unknown;
+}
+
+export type RecycleBinItemType = 'contact' | 'direct_message' | 'nova_message';
+
+export interface RecycleBinItem {
+  id: string;
+  itemType: RecycleBinItemType;
+  originalPath: string;
+  parentId: string;
+  ownerUid: string;
+  ownerName: string;
+  ownerCode: string;
+  title: string;
+  preview: string;
+  mediaType: 'none' | 'image' | 'video' | 'audio';
+  mediaUrl: string;
+  deletedByUid: string;
+  deletedByName: string;
+  deletedAtMs: number;
+  createdAt?: unknown;
 }
