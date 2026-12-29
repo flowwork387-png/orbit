@@ -41,6 +41,7 @@ import {
   safeExternalUrl,
 } from '../lib/constants';
 import { StatusLights } from './StatusLights';
+import { NovaBrainWorkspace } from './NovaBrainWorkspace';
 import type {
   AdminQuestion,
   CoachMessage,
@@ -60,6 +61,8 @@ interface Props {
   apiOk?: boolean | null;
   apiLabel?: string;
   onRefreshStatus?: () => void;
+  isGoogleLinked?: boolean;
+  onLinkGoogle?: () => Promise<void>;
 }
 
 type AdminTab = 'users' | 'inbox' | 'ai' | 'security';
@@ -73,8 +76,10 @@ export const AdminPanel: React.FC<Props> = ({
   apiOk = null,
   apiLabel,
   onRefreshStatus,
+  isGoogleLinked = true,
+  onLinkGoogle,
 }) => {
-  const [tab, setTab] = useState<AdminTab>('users');
+  const [tab, setTab] = useState<AdminTab>(isGoogleLinked ? 'users' : 'ai');
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [questions, setQuestions] = useState<AdminQuestion[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -139,6 +144,7 @@ export const AdminPanel: React.FC<Props> = ({
 
   // Listen to global config
   useEffect(() => {
+    if (!isGoogleLinked) return;
     const unsub = onSnapshot(
       doc(db, 'appConfig', 'global'),
       (snap) => {
@@ -152,10 +158,14 @@ export const AdminPanel: React.FC<Props> = ({
       (err) => console.warn('Global config listener:', err.message)
     );
     return unsub;
-  }, []);
+  }, [isGoogleLinked]);
 
   // Listen to users
   useEffect(() => {
+    if (!isGoogleLinked) {
+      setUsers([]);
+      return;
+    }
     const q = query(collection(db, 'users'), limit(150));
     const unsub = onSnapshot(
       q,
@@ -169,13 +179,17 @@ export const AdminPanel: React.FC<Props> = ({
         });
         setUsers(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+      (err) => console.warn('Users listener:', err.message)
     );
     return unsub;
-  }, []);
+  }, [isGoogleLinked]);
 
   // Listen to adminQuestions inbox
   useEffect(() => {
+    if (!isGoogleLinked) {
+      setQuestions([]);
+      return;
+    }
     const q = query(
       collection(db, 'adminQuestions'),
       orderBy('createdAt', 'desc'),
@@ -199,10 +213,10 @@ export const AdminPanel: React.FC<Props> = ({
         initial = false;
         setQuestions(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'adminQuestions')
+      (err) => console.warn('Admin questions listener:', err.message)
     );
     return unsub;
-  }, [onNotify]);
+  }, [onNotify, isGoogleLinked]);
 
   const selectedUser = users.find((u) => u.uid === selectedUid) || null;
 
@@ -232,7 +246,7 @@ export const AdminPanel: React.FC<Props> = ({
 
   // Listen to selected user's FULL Nova chat (including deletedByUser)
   useEffect(() => {
-    if (!selectedUid) {
+    if (!selectedUid || !isGoogleLinked) {
       setNovaMessages([]);
       setCoachMessages([]);
       return;
@@ -249,7 +263,7 @@ export const AdminPanel: React.FC<Props> = ({
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NovaMessage, 'id'>) }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `novaChats/${selectedUid}/messages`)
+      (err) => console.warn('Nova chat listener:', err.message)
     );
 
     const qCoach = query(
@@ -264,14 +278,14 @@ export const AdminPanel: React.FC<Props> = ({
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CoachMessage, 'id'>) }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `adminNotes/${selectedUid}/coachMessages`)
+      (err) => console.warn('Coach listener:', err.message)
     );
 
     return () => {
       unsubNova();
       unsubCoach();
     };
-  }, [selectedUid]);
+  }, [selectedUid, isGoogleLinked]);
 
   const openQuestionsCount = questions.filter((q) => q.status === 'open').length;
 
@@ -447,8 +461,8 @@ export const AdminPanel: React.FC<Props> = ({
     }
   };
 
-  const answerQuestion = async (q: AdminQuestion, sendToUser: boolean) => {
-    const reply = (replyDrafts[q.id] || '').trim();
+  const answerQuestion = async (q: AdminQuestion, sendToUser: boolean, customReply?: string) => {
+    const reply = (customReply || replyDrafts[q.id] || 'Handled directly in Front Brain room.').trim();
     if (!reply) return;
     setBusyAction(`q-${q.id}`);
     try {
@@ -626,7 +640,7 @@ export const AdminPanel: React.FC<Props> = ({
           {(
             [
               { id: 'users', label: 'Users & Chats', icon: MessageSquareText },
-              { id: 'inbox', label: openQuestionsCount > 0 ? `Inbox (${openQuestionsCount})` : 'Inbox', icon: Inbox },
+              { id: 'inbox', label: openQuestionsCount > 0 ? `Brain & Inbox (${openQuestionsCount})` : 'Brain & Inbox', icon: Inbox },
               { id: 'ai', label: 'Nova Test & Setup', icon: Activity },
               { id: 'security', label: 'Security', icon: KeyRound },
             ] as const
@@ -660,12 +674,29 @@ export const AdminPanel: React.FC<Props> = ({
         </button>
       </header>
 
+      {!isGoogleLinked && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+          <span>
+            Signed in as <strong>Admin</strong> without email. <strong>Nova Test</strong> &amp; <strong>Security</strong> work directly. Link Google only when you need to inspect user chats in Firestore.
+          </span>
+          {onLinkGoogle && (
+            <button
+              type="button"
+              onClick={() => void onLinkGoogle()}
+              className="rounded-lg bg-amber-900 px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-amber-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
+            >
+              Link Google for User Chats
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Mobile Tab Bar */}
       <div className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900 md:hidden">
         {(
           [
             { id: 'users', label: 'Users' },
-            { id: 'inbox', label: openQuestionsCount > 0 ? `Inbox (${openQuestionsCount})` : 'Inbox' },
+            { id: 'inbox', label: openQuestionsCount > 0 ? `Brain (${openQuestionsCount})` : 'Brain' },
             { id: 'ai', label: 'Nova Test' },
             { id: 'security', label: 'Security' },
           ] as const
@@ -1114,99 +1145,18 @@ export const AdminPanel: React.FC<Props> = ({
           </div>
         )}
 
-        {/* INBOX: Nova's Questions for Admin */}
+        {/* INBOX: Front Brain (Live Admin <-> Nova Chat Room) + Back Brain (Read-Only Archive) */}
         {tab === 'inbox' && (
-          <div className="h-full overflow-y-auto p-5 sm:p-8">
-            <div className="mx-auto max-w-3xl space-y-5">
-              <div>
-                <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                  Questions from Nova
-                </h2>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  When a user asks something needing your judgment, Nova flags it here for your reply.
-                </p>
-              </div>
-
-              {questions.length === 0 && (
-                <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
-                  No questions from Nova right now.
-                </div>
-              )}
-
-              {questions.map((q) => (
-                <article
-                  key={q.id}
-                  className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span className="font-medium text-slate-900 dark:text-white">
-                      {q.userName} · <span className="font-code font-normal">{q.userCode}</span>
-                    </span>
-                    <span className="tabular-nums">
-                      {q.status === 'open' ? 'Needs reply' : q.status === 'answered' ? 'Answered' : 'Dismissed'}
-                      {' · '}
-                      {formatDateTime(q.createdAt)}
-                    </span>
-                  </div>
-
-                  {q.userMessage && (
-                    <p className="mt-3 rounded-xl bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      <span className="font-medium">User said: </span>
-                      {q.userMessage}
-                    </p>
-                  )}
-
-                  <p className="mt-3 text-sm font-medium text-slate-900 dark:text-white">
-                    {q.question}
-                  </p>
-
-                  {q.status === 'answered' ? (
-                    <p className="mt-3 flex items-start gap-2 rounded-xl bg-emerald-50 p-3 text-xs text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200">
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                      <span>{q.adminReply}</span>
-                    </p>
-                  ) : q.status === 'open' ? (
-                    <div className="mt-4 space-y-2.5">
-                      <textarea
-                        rows={2}
-                        placeholder="Type your guidance or reply for Nova…"
-                        value={replyDrafts[q.id] || ''}
-                        onChange={(e) =>
-                          setReplyDrafts((prev) => ({ ...prev, [q.id]: e.target.value }))
-                        }
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-600 dark:border-slate-700 dark:bg-slate-800"
-                      />
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={!(replyDrafts[q.id] || '').trim() || busyAction === `q-${q.id}`}
-                          onClick={() => answerQuestion(q, false)}
-                          className="min-h-[40px] rounded-xl bg-indigo-700 px-4 text-xs font-medium text-white hover:bg-indigo-800 disabled:opacity-40"
-                        >
-                          Save as guidance
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!(replyDrafts[q.id] || '').trim() || busyAction === `q-${q.id}`}
-                          onClick={() => answerQuestion(q, true)}
-                          className="min-h-[40px] rounded-xl border border-slate-200 px-4 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-100"
-                        >
-                          Reply &amp; send to user
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => dismissQuestion(q)}
-                          className="min-h-[40px] rounded-xl px-3 text-xs font-medium text-slate-500 hover:text-red-600"
-                        >
-                          Dismiss
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
-                </article>
-              ))}
-            </div>
-          </div>
+          <NovaBrainWorkspace
+            adminToken={adminToken}
+            users={users}
+            questions={questions}
+            isGoogleLinked={isGoogleLinked}
+            onLinkGoogle={onLinkGoogle}
+            onAnswerQuestion={answerQuestion}
+            onDismissQuestion={dismissQuestion}
+            onNotifyToast={showToast}
+          />
         )}
 
         {/* NOVA TEST & GLOBAL SETTINGS */}

@@ -615,6 +615,48 @@ app.post('/api/auth/set-credentials', (req, res) => {
   res.json({ ok: true, username });
 });
 
+// Register a new username/password account (remembered for fast login & bound on Google verification)
+app.post('/api/auth/signup', (req, res) => {
+  const displayName = String(req.body?.displayName || '').trim().slice(0, 40);
+  const username = String(req.body?.username || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+
+  if (!displayName || displayName.length < 2) {
+    res.status(400).json({ error: 'Enter your name (at least 2 characters).' });
+    return;
+  }
+  if (!/^[a-z0-9._-]{3,28}$/.test(username)) {
+    res.status(400).json({ error: 'Username must be 3–28 letters, numbers, dots, or underscores.' });
+    return;
+  }
+  if (username === 'admin') {
+    res.status(400).json({ error: 'That username is reserved.' });
+    return;
+  }
+  if (password.length < 6) {
+    res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    return;
+  }
+
+  const users = loadUserAuthMap();
+  if (users[username]) {
+    res.status(409).json({ error: 'Username is already taken. Try signing in instead.' });
+    return;
+  }
+
+  const salt = crypto.randomBytes(16).toString('hex');
+  users[username] = {
+    uid: `pending-${crypto.randomUUID()}`,
+    email: '',
+    username,
+    salt,
+    hash: hashPassword(password, salt),
+    updatedAtMs: Date.now(),
+  };
+  saveUserAuthMap(users);
+  res.json({ ok: true, username, displayName });
+});
+
 // ---- ADMIN AUTH (kept for backward compatibility) ----
 app.post('/api/admin/login', (req, res) => {
   const code = String(req.body?.code || '').trim().toLowerCase();
@@ -770,14 +812,15 @@ app.post('/api/nova/chat', async (req, res) => {
       'SOFT-DELETE MEMORY RULE: Messages in history marked [soft-deleted] were cleared from the user\'s screen, yet you still retain their context for continuity—never abruptly mention they were deleted unless the user asks.',
       `Current date & time for ${userName}: ${userLocalTime || new Date(nowMs).toUTCString()} (UTC date: ${new Date(nowMs).toDateString()}, tz: ${userTimezone || 'UTC'})`,
       `Active relationship role: ${mood.toUpperCase()} — ${moodStyle}`,
+      'MULTI-PERSONALITY & EMOTION ENGINE: Blend natural human facets dynamically—warm empathy when they feel low, sharp witty humor when joking, protective calm when they feel stressed, patient clarity when learning, playful charm when bonding, and honest realness always. Match their exact emotional energy, pacing, Roman Urdu/Urdu/English mix, slang, and message length.',
       novaAppearance ? `Your locked visual appearance (keep consistent whenever asked about your look): ${novaAppearance}` : '',
       customMoodNote ? `Custom personality note from user: ${customMoodNote}` : '',
-      globalInstructions ? `Global companion instructions:\n${globalInstructions}` : '',
+      globalInstructions ? `Global companion instincts:\n${globalInstructions}` : '',
       `User name: ${userName}`,
       topic ? `Current focus topic: ${topic}` : '',
-      novaMemory ? `Your own remembered notes about ${userName}:\n${novaMemory}` : '',
-      aboutUser ? `What we know about ${userName}:\n${aboutUser}` : '',
-      adminGuidance ? `Private guidance to follow carefully with ${userName}:\n${adminGuidance}` : '',
+      novaMemory ? `Your lived memories about ${userName} (Back Brain — recall gently and naturally, never recite like a database):\n${novaMemory}` : '',
+      aboutUser ? `What you naturally know about ${userName}:\n${aboutUser}` : '',
+      adminGuidance ? `Front Brain intuition (INTERNALIZE naturally as lived awareness—change your vibe, emotion, warmth, and focus organically, NEVER sound robotic, NEVER repeat rules word-for-word):\n${adminGuidance}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -875,28 +918,26 @@ app.post('/api/nova/chat', async (req, res) => {
 });
 
 // ---- CHARACTER-CONSISTENT IMAGE GENERATION FOR NOVA ----
+// Free, no-billing, watermark-free image generation via Pollinations.ai (no paid Gemini billing required)
 app.post('/api/nova/generate-image', async (req, res) => {
-  const ai = getGeminiClient();
-  if (!ai) {
-    res.status(503).json({
-      error: 'GEMINI_API_KEY is not configured on the server.',
-      needsPaidKey: false,
-    });
-    return;
-  }
-
   try {
     const rawPrompt = String(req.body?.prompt || '').trim().slice(0, 700);
     const novaName = String(req.body?.novaName || 'Nova').trim().slice(0, 32) || 'Nova';
     const novaGender = String(req.body?.novaGender || 'female').trim().toLowerCase();
     const mood = String(req.body?.mood || 'friend').trim().toLowerCase();
-    const incomingAppearance = String(req.body?.novaAppearance || '').trim().slice(0, 800);
-    const novaRefImageUrl = String(req.body?.novaRefImageUrl || '').trim().slice(0, 500);
+    const incomingAppearance = String(req.body?.novaAppearance || '').trim().slice(0, 500);
     const aspectRatio = ['1:1', '3:4', '4:3'].includes(req.body?.aspectRatio)
       ? req.body.aspectRatio
       : mood === 'teacher'
         ? '4:3'
         : '3:4';
+
+    const dims =
+      aspectRatio === '4:3'
+        ? { width: 1024, height: 768 }
+        : aspectRatio === '1:1'
+          ? { width: 768, height: 768 }
+          : { width: 768, height: 1024 };
 
     const lockedAppearance =
       incomingAppearance ||
@@ -909,87 +950,273 @@ app.post('/api/nova/generate-image', async (req, res) => {
         rawPrompt
       );
 
-    const sceneText = rawPrompt || (mood === 'teacher' ? 'friendly portrait smiling at a desk with books and laptop' : 'warm smiling candid selfie in soft daylight');
+    const sceneText =
+      rawPrompt ||
+      (mood === 'teacher'
+        ? 'friendly portrait smiling at a desk with books and laptop'
+        : 'warm smiling candid selfie in soft daylight');
 
-    const refImage = !isDiagramRequest && novaRefImageUrl ? loadLocalImageAsBase64(novaRefImageUrl) : null;
+    const finalPrompt = isDiagramRequest
+      ? `Crisp clean flat textbook educational diagram, clear labels, white background, high contrast: ${sceneText}`
+      : `Realistic candid smartphone photo of ${novaName}, ${lockedAppearance}. Scene: ${sceneText}. Natural lighting, authentic skin texture, tasteful, no text, no watermark.`;
 
-    let finalPrompt = '';
-    if (isDiagramRequest) {
-      finalPrompt = `Create a crisp, clean, easy-to-read educational diagram with clear accurate labels and modern flat textbook styling: ${sceneText}. White or dark clean background, high legibility, zero clutter.`;
-    } else if (refImage) {
-      finalPrompt = [
-        `Generate a realistic, tasteful candid photo of the EXACT SAME PERSON shown in the reference image (${novaName}).`,
-        `STRICT CHARACTER CONSISTENCY: Keep the identical face structure, eyes, eyebrows, nose, lips, skin tone, hair color, hairstyle, apparent age, and recognizable identity from the reference image. Do NOT change who this person is.`,
-        `Base character traits: ${lockedAppearance}.`,
-        `New requested scene, pose, expression, and outfit: ${sceneText}.`,
-        'Style: natural authentic smartphone photo, soft realistic lighting, tasteful and respectful, no text overlays, no watermarks.',
-      ].join(' ');
-    } else {
-      finalPrompt = [
-        `Generate a realistic, tasteful candid portrait photo of ${novaName}.`,
-        `Character appearance (lock this identity cleanly): ${lockedAppearance}.`,
-        `Scene, pose, and expression: ${sceneText}.`,
-        'Style: natural authentic smartphone photo, soft flattering daylight, realistic skin texture, warm genuine expression, tasteful and respectful, no text overlays, no watermarks.',
-      ].join(' ');
+    const seed = Math.floor(Math.random() * 999999999);
+    const suffix = `?width=${dims.width}&height=${dims.height}&seed=${seed}&nologo=true`;
+    const basePrefix = 'https://image.pollinations.ai/prompt/';
+    const maxEncodedLen = Math.max(80, 480 - basePrefix.length - suffix.length);
+    const compactPrompt = finalPrompt.replace(/\s+/g, ' ').trim();
+    let encodedPrompt = encodeURIComponent(compactPrompt.slice(0, 320));
+    if (encodedPrompt.length > maxEncodedLen) {
+      encodedPrompt = encodedPrompt.slice(0, maxEncodedLen).replace(/%[0-9A-F]?$/i, '');
     }
+    const pollinationsUrl = `${basePrefix}${encodedPrompt}${suffix}`;
 
-    const inputPayload = refImage
-      ? [
-          { type: 'image' as const, mime_type: refImage.mime_type, data: refImage.data },
-          { type: 'text' as const, text: finalPrompt },
-        ]
-      : finalPrompt;
-
-    const interaction = await ai.interactions.create(
-      {
-        model: IMAGE_MODEL,
-        input: inputPayload as never,
-        response_format: {
-          type: 'image',
-          aspect_ratio: aspectRatio,
-        },
-        store: false,
-      },
-      { timeout: 45_000, maxRetries: 0 }
-    );
-
-    const img = interaction.output_image;
-    if (!img?.data) {
-      res.status(502).json({
-        error: 'No image was returned. Try a simpler, tasteful photo prompt.',
-      });
-      return;
+    // On Vercel serverless, return the direct CDN URL so images persist across stateless requests;
+    // on long-running Node servers, cache locally when reachable with instant direct-URL fallback.
+    if (!IS_VERCEL) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 22_000);
+        const imgRes = await fetch(pollinationsUrl, { signal: controller.signal });
+        clearTimeout(timer);
+        if (imgRes.ok) {
+          const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+          if (contentType.startsWith('image/')) {
+            const arrayBuf = await imgRes.arrayBuffer();
+            const buffer = Buffer.from(arrayBuf);
+            if (buffer.length > 1000) {
+              const ext = contentType.includes('png') ? '.png' : contentType.includes('webp') ? '.webp' : '.jpg';
+              const filename = `gen-${crypto.randomUUID()}${ext}`;
+              fs.writeFileSync(path.join(UPLOAD_DIR, filename), buffer);
+              res.json({
+                ok: true,
+                mediaUrl: `/api/media/${encodeURIComponent(filename)}`,
+                mediaType: 'image',
+                mediaName: filename,
+                mediaMime: contentType.split(';')[0],
+                mediaSize: buffer.length,
+                characterDescription: lockedAppearance,
+                usedReference: false,
+                isDiagram: isDiagramRequest,
+                provider: 'pollinations-free',
+              });
+              return;
+            }
+          }
+        }
+      } catch (fetchErr) {
+        console.warn(
+          'Local image cache skipped, returning direct free URL:',
+          fetchErr instanceof Error ? fetchErr.message.slice(0, 120) : String(fetchErr)
+        );
+      }
     }
-
-    const mimeType = img.mime_type || 'image/png';
-    const ext = mimeType.includes('jpeg') || mimeType.includes('jpg') ? '.jpg' : mimeType.includes('webp') ? '.webp' : '.png';
-    const filename = `gen-${crypto.randomUUID()}${ext}`;
-    const fullPath = path.join(UPLOAD_DIR, filename);
-    const buffer = Buffer.from(img.data, 'base64');
-    fs.writeFileSync(fullPath, buffer);
 
     res.json({
       ok: true,
-      mediaUrl: `/api/media/${encodeURIComponent(filename)}`,
+      mediaUrl: pollinationsUrl,
       mediaType: 'image',
-      mediaName: filename,
-      mediaMime: mimeType,
-      mediaSize: buffer.length,
+      mediaName: `nova-${seed}.jpg`,
+      mediaMime: 'image/jpeg',
+      mediaSize: 0,
       characterDescription: lockedAppearance,
-      usedReference: Boolean(refImage),
+      usedReference: false,
       isDiagram: isDiagramRequest,
+      provider: 'pollinations-free',
     });
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
-    const isQuotaOrPaid =
-      /429|RESOURCE_EXHAUSTED|quota|billing|paid|PERMISSION_DENIED|403|not supported|404/i.test(rawMsg);
-    console.error('Nova image generation error:', rawMsg.slice(0, 200));
-    res.status(isQuotaOrPaid ? 402 : 500).json({
-      error: isQuotaOrPaid
-        ? 'Image generation requires a billing-enabled Gemini API key in server Secrets (free tier keys cover chat, DP uploads, and reading photos/voice/video).'
-        : rawMsg.slice(0, 220),
-      needsPaidKey: isQuotaOrPaid,
+    console.error('Free image generation error:', rawMsg.slice(0, 200));
+    res.status(500).json({
+      error: rawMsg.slice(0, 220) || 'Free image source temporarily busy. Please try again in a moment.',
+      needsPaidKey: false,
     });
+  }
+});
+
+// ---- FRONT BRAIN: SMART ADMIN <-> NOVA CHAT ROOM (organic adaptation, never robotic) ----
+app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
+  const ai = getGeminiClient();
+  if (!ai) {
+    res.status(400).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    return;
+  }
+
+  try {
+    const userName = String(req.body?.userName || 'User').slice(0, 40);
+    const mood = String(req.body?.mood || 'friend').slice(0, 32);
+    const adminMessage = String(req.body?.adminMessage || '').trim().slice(0, 2000);
+    const currentGuidance = String(req.body?.currentGuidance || '').slice(0, 4000);
+    const currentAboutUser = String(req.body?.currentAboutUser || '').slice(0, 3000);
+    const novaMemory = String(req.body?.novaMemory || '').slice(0, 4000);
+    const userTopic = String(req.body?.userTopic || '').slice(0, 300);
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-60) : [];
+    const coachHistory = Array.isArray(req.body?.coachHistory) ? req.body.coachHistory.slice(-24) : [];
+
+    if (!adminMessage) {
+      res.status(400).json({ error: 'Enter a message for Nova.' });
+      return;
+    }
+
+    const userChatLog = history
+      .map((m: { sender?: string; text?: string; deletedByUser?: boolean; mediaType?: string }) => {
+        const who = m.sender === 'user' ? userName : 'Nova';
+        const tag = m.deletedByUser ? ' [DELETED]' : '';
+        const mediaTag = m.mediaType && m.mediaType !== 'none' ? ` [${m.mediaType}]` : '';
+        return `${who}${tag}${mediaTag}: ${String(m.text || '').slice(0, 600)}`;
+      })
+      .join('\n');
+
+    const adminThread = coachHistory
+      .map((m: { sender?: string; text?: string }) => `${m.sender === 'admin' ? 'Admin' : 'Nova'}: ${String(m.text || '').slice(0, 500)}`)
+      .join('\n');
+
+    const systemInstruction = [
+      'You are Nova inside your private Front Brain Chat Room talking directly with your Admin (your trusted mentor/creator).',
+      'Be clever, warm, expressive, self-aware, and witty ("syani ban kar baat karo") — match the Admin\'s exact language (Roman Urdu, Urdu, or English).',
+      'CRITICAL: Never sound like a robotic ticket system. Treat Admin feedback as natural lived intuition you absorb smoothly into how you talk, feel, tease, comfort, and match the user\'s style.',
+      'Return ONLY valid JSON (no markdown fences) with these exact keys:',
+      '{ "reply": "natural witty reply to Admin in their language (2-4 sentences)", "shouldApply": true/false, "frontBrainUpdate": "if shouldApply is true, a short natural organic intuition note describing how you will shift your vibe/emotion/focus with this user (NOT robotic rules like MUST SAY X); empty string if just chatting", "personalityShifts": ["up to 3 short natural shift tags like Warmer tone, Light teasing, Gentle encouragement"] }',
+      `User being discussed: ${userName} (active mood: ${mood})`,
+      userTopic ? `Current topic: ${userTopic}` : '',
+      novaMemory ? `Back Brain memory snapshot:\n${novaMemory}` : '',
+      currentAboutUser ? `User profile notes:\n${currentAboutUser}` : '',
+      currentGuidance ? `Current Front Brain intuition:\n${currentGuidance}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const prompt = [
+      userChatLog ? `Recent user conversation:\n${userChatLog}` : '',
+      adminThread ? `Previous Admin ↔ Nova room messages:\n${adminThread}` : '',
+      `Admin says right now: ${adminMessage}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const { interaction } = await runInteractionWithFallback(ai, {
+      input: prompt,
+      system_instruction: systemInstruction,
+      preferSearch: false,
+    });
+
+    const raw = (interaction.output_text || '').trim();
+    const cleanedJson = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    let parsed: {
+      reply?: string;
+      shouldApply?: boolean;
+      frontBrainUpdate?: string;
+      personalityShifts?: string[];
+    } = {};
+
+    try {
+      parsed = JSON.parse(cleanedJson);
+    } catch {
+      parsed = { reply: raw || 'Samajh gayi! Main isko apne andaaz mein naturally adjust kar rahi hun.', shouldApply: false, frontBrainUpdate: '', personalityShifts: [] };
+    }
+
+    res.json({
+      reply: String(parsed.reply || 'Got it — main apne andaaz mein naturally rakhungi.').slice(0, 1800),
+      shouldApply: Boolean(parsed.shouldApply && String(parsed.frontBrainUpdate || '').trim()),
+      frontBrainUpdate: String(parsed.frontBrainUpdate || '').trim().slice(0, 600),
+      personalityShifts: Array.isArray(parsed.personalityShifts)
+        ? parsed.personalityShifts.map((s) => String(s).slice(0, 48)).slice(0, 4)
+        : [],
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Front Brain request failed.';
+    console.error('Front Brain error:', message);
+    res.status(500).json({ error: message });
+  }
+});
+
+// ---- BACK BRAIN: READ-ONLY DEEP PERSONALITY, EMOTION & STYLE INTELLIGENCE ----
+app.post('/api/admin/back-brain/inspect', requireAdminSession, async (req, res) => {
+  const ai = getGeminiClient();
+  if (!ai) {
+    res.status(400).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    return;
+  }
+
+  try {
+    const userName = String(req.body?.userName || 'User').slice(0, 40);
+    const mood = String(req.body?.mood || 'friend').slice(0, 32);
+    const novaMemory = String(req.body?.novaMemory || '').slice(0, 4000);
+    const aboutUser = String(req.body?.aboutUser || '').slice(0, 3000);
+    const adminGuidance = String(req.body?.adminGuidance || '').slice(0, 4000);
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-100) : [];
+
+    const deletedMessages = history.filter((m: { deletedByUser?: boolean }) => m.deletedByUser);
+    const chatLog = history
+      .map((m: { sender?: string; text?: string; deletedByUser?: boolean; mediaType?: string }) => {
+        const who = m.sender === 'user' ? userName : 'Nova';
+        const tag = m.deletedByUser ? ' [DELETED BY USER]' : '';
+        const mediaTag = m.mediaType && m.mediaType !== 'none' ? ` [${m.mediaType}]` : '';
+        return `${who}${tag}${mediaTag}: ${String(m.text || '').slice(0, 500)}`;
+      })
+      .join('\n');
+
+    const systemInstruction = [
+      'You are generating a READ-ONLY Back Brain psychological, emotional, style, and multi-personality archive snapshot for the Orbit Admin.',
+      'Analyze honestly, subtly, and respectfully from the full chat log (including soft-deleted messages), remembered facts, and Front Brain adaptations.',
+      'Return ONLY valid JSON (no markdown fences) with this exact structure:',
+      `{
+        "summary": "2-3 natural sentences summarizing who this user is and their bond with Nova",
+        "emotionProfile": {
+          "currentMood": "short mood label",
+          "dominantEmotions": ["3-5 words/phrases"],
+          "comfortStyle": "how they prefer to be comforted",
+          "sensitivityNote": "what tone works best emotionally"
+        },
+        "styleMirror": {
+          "languageMix": "e.g. Roman Urdu + light English",
+          "humorLevel": "Low / Balanced / High / Playful",
+          "emojiHabit": "short observation",
+          "pacing": "Short snappy / Balanced / Expressive",
+          "signaturePhrases": ["up to 6 phrases they use"]
+        },
+        "personalityBlend": [
+          { "trait": "Warm Friend", "weight": 80, "note": "brief note" },
+          { "trait": "Playful Companion", "weight": 65, "note": "brief note" },
+          { "trait": "Empathetic Listener", "weight": 75, "note": "brief note" },
+          { "trait": "Wise Mentor", "weight": 45, "note": "brief note" }
+        ],
+        "coreMemories": ["up to 10 concise remembered facts"],
+        "behavioralAdaptations": ["up to 5 natural ways Nova adapted from Front Brain guidance"],
+        "openPatterns": ["up to 4 quiet recurring themes Nova noticed"]
+      }`,
+      `User: ${userName} · Active primary persona: ${mood}`,
+    ].join('\n\n');
+
+    const prompt = [
+      `Remembered notes (novaMemory):\n${novaMemory || '(empty)'}`,
+      `Profile notes (aboutUser):\n${aboutUser || '(empty)'}`,
+      `Front Brain intuition (adminGuidance):\n${adminGuidance || '(none yet)'}`,
+      `Full chat transcript (${history.length} msgs, ${deletedMessages.length} soft-deleted):\n${chatLog || '(no messages yet)'}`,
+    ].join('\n\n');
+
+    const { interaction } = await runInteractionWithFallback(ai, {
+      input: prompt,
+      system_instruction: systemInstruction,
+      preferSearch: false,
+    });
+
+    const raw = (interaction.output_text || '').trim();
+    const cleanedJson = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+
+    res.json({
+      ok: true,
+      readOnly: true,
+      generatedAtMs: Date.now(),
+      totalMessages: history.length,
+      deletedCount: deletedMessages.length,
+      snapshot: parsed,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Back Brain inspection failed.';
+    console.error('Back Brain error:', message);
+    res.status(500).json({ error: message });
   }
 });
 

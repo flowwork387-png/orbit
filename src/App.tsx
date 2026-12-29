@@ -88,6 +88,8 @@ function OrbitApp() {
   const [novaMessages, setNovaMessages] = useState<NovaMessage[]>([]);
   const [novaReminders, setNovaReminders] = useState<NovaReminder[]>([]);
   const [authError, setAuthError] = useState('');
+  const [profileError, setProfileError] = useState('');
+  const [profileRetryTick, setProfileRetryTick] = useState(0);
   const triggeredRemindersRef = useRef<Set<string>>(new Set());
   const deliveredMarkerRef = useRef<Set<string>>(new Set());
 
@@ -109,11 +111,16 @@ function OrbitApp() {
   const [searching, setSearching] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Admin panel session (unlocked discreetly via username "admin" + password on Sign In)
+  // Admin panel session (unlocked via username "admin" + password — remembered without Google email)
   const [adminToken, setAdminToken] = useState<string | null>(() =>
-    sessionStorage.getItem('orbit-admin-token')
+    localStorage.getItem('orbit-admin-token') || sessionStorage.getItem('orbit-admin-token')
   );
-  const [inAdminPanel, setInAdminPanel] = useState(false);
+  const [inAdminPanel, setInAdminPanel] = useState<boolean>(() =>
+    Boolean(
+      localStorage.getItem('orbit-admin-active') === '1' &&
+        (localStorage.getItem('orbit-admin-token') || sessionStorage.getItem('orbit-admin-token'))
+    )
+  );
 
   // Live green/red status lights for Firebase (DB) & Gemini API
   const [firebaseOk, setFirebaseOk] = useState<boolean | null>(null);
@@ -122,8 +129,25 @@ function OrbitApp() {
 
   const persistAdminToken = (token: string | null) => {
     setAdminToken(token);
-    if (token) sessionStorage.setItem('orbit-admin-token', token);
-    else sessionStorage.removeItem('orbit-admin-token');
+    if (token) {
+      localStorage.setItem('orbit-admin-token', token);
+      sessionStorage.setItem('orbit-admin-token', token);
+    } else {
+      localStorage.removeItem('orbit-admin-token');
+      localStorage.removeItem('orbit-admin-active');
+      sessionStorage.removeItem('orbit-admin-token');
+    }
+  };
+
+  const enterAdminPanel = (token: string) => {
+    persistAdminToken(token);
+    localStorage.setItem('orbit-admin-active', '1');
+    setInAdminPanel(true);
+  };
+
+  const exitAdminPanel = () => {
+    setInAdminPanel(false);
+    localStorage.removeItem('orbit-admin-active');
   };
 
   const checkSystemStatus = async (forceProbe = false) => {
@@ -160,17 +184,36 @@ function OrbitApp() {
   // Boot connection check + redirect sign-in completion + Auth listener
   useEffect(() => {
     void checkSystemStatus(false);
-    getRedirectResult(auth).catch((err) => {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          `Add "${window.location.hostname}" to Firebase Console → Authentication → Settings → Authorized domains.`
-        );
-      } else if (err instanceof Error && err.message) {
-        setAuthError(err.message);
-      }
-    });
+    const hadPendingRedirect = sessionStorage.getItem('orbit-pending-redirect') === '1';
+    getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user) {
+          sessionStorage.removeItem('orbit-pending-redirect');
+        } else if (hadPendingRedirect) {
+          sessionStorage.removeItem('orbit-pending-redirect');
+          if (!auth.currentUser) {
+            setAuthError(
+              'Google sign-in redirect was blocked by browser cookie/privacy settings. Open this site in Chrome Incognito (or disable popup/ad-blocker extensions) so Google popup login can complete.'
+            );
+          }
+        }
+      })
+      .catch((err) => {
+        sessionStorage.removeItem('orbit-pending-redirect');
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/unauthorized-domain') {
+          setAuthError(
+            `Add "${window.location.hostname}" to Firebase Console → Authentication → Settings → Authorized domains.`
+          );
+        } else if (err instanceof Error && err.message) {
+          setAuthError(err.message);
+        }
+      });
     const unsub = onAuthStateChanged(auth, (nextUser) => {
+      if (nextUser) {
+        sessionStorage.removeItem('orbit-pending-redirect');
+        setAuthError('');
+      }
       setUser(nextUser);
       setAuthReady(true);
     });
@@ -186,6 +229,7 @@ function OrbitApp() {
 
     const userRef = doc(db, 'users', user.uid);
     let cancelled = false;
+    setProfileError('');
 
     (async () => {
       try {
@@ -241,24 +285,64 @@ function OrbitApp() {
             updatedAt: serverTimestamp(),
           });
         }
+
+        // Bind pending username/password from Sign up tab once verified
+        const pendingRaw = localStorage.getItem('orbit-pending-signup');
+        if (pendingRaw && !cancelled) {
+          try {
+            const pending = JSON.parse(pendingRaw) as { username?: string; password?: string; displayName?: string };
+            if (pending.username && pending.password) {
+              await fetch('/api/auth/set-credentials', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  uid: user.uid,
+                  email: user.email || '',
+                  username: pending.username,
+                  password: pending.password,
+                }),
+              });
+            }
+          } catch {
+            // Non-blocking
+          } finally {
+            localStorage.removeItem('orbit-pending-signup');
+          }
+        }
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+        if (!cancelled) {
+          const raw = err instanceof Error ? err.message : String(err);
+          setProfileError(raw);
+        }
+        try {
+          handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+        } catch {
+          // Error already surfaced via profileError state
+        }
       }
     })();
 
     const unsubProfile = onSnapshot(
       userRef,
       (snap) => {
-        if (snap.exists()) setProfile(snap.data() as UserProfile);
+        if (snap.exists()) {
+          setProfileError('');
+          setProfile(snap.data() as UserProfile);
+        }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}`)
+      (err) => {
+        if (!cancelled) {
+          const raw = err instanceof Error ? err.message : String(err);
+          setProfileError(raw);
+        }
+      }
     );
 
     return () => {
       cancelled = true;
       unsubProfile();
     };
-  }, [authReady, user?.uid]);
+  }, [authReady, user?.uid, profileRetryTick]);
 
   // Listen to global config
   useEffect(() => {
@@ -479,6 +563,7 @@ function OrbitApp() {
 
   const signInWithGoogleSmart = async () => {
     if (typeof window !== 'undefined' && typeof window.open !== 'function') {
+      sessionStorage.setItem('orbit-pending-redirect', '1');
       await signInWithRedirect(auth, googleProvider);
       return;
     }
@@ -497,6 +582,7 @@ function OrbitApp() {
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
+        sessionStorage.setItem('orbit-pending-redirect', '1');
         await signInWithRedirect(auth, googleProvider);
         return;
       }
@@ -525,19 +611,59 @@ function OrbitApp() {
       throw new Error(data.error || 'Invalid username or password.');
     }
 
+    // Admin signs in directly with username & password — NO Google email required
     if (data.role === 'admin' && data.token) {
-      persistAdminToken(data.token);
-      if (!auth.currentUser) {
-        await signInWithGoogleSmart();
-      }
-      setInAdminPanel(true);
+      enterAdminPanel(data.token);
       return;
     }
 
-    // Regular verified user login — restore Firebase Auth session via Google if needed on a new browser
+    // Regular verified user login — open directly if session is active; otherwise prompt single Google link
     if (!auth.currentUser) {
-      await signInWithGoogleSmart();
+      throw new Error('Account verified! Click Continue with Google once on this browser to unlock your chats.');
     }
+  };
+
+  const handleCredentialSignup = async (
+    displayName: string,
+    username: string,
+    password: string
+  ): Promise<string> => {
+    const res = await fetch('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName, username, password }),
+    });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      username?: string;
+      displayName?: string;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Could not create account.');
+    }
+
+    localStorage.setItem(
+      'orbit-pending-signup',
+      JSON.stringify({ username: data.username, password, displayName: data.displayName })
+    );
+
+    if (auth.currentUser) {
+      await fetch('/api/auth/set-credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid: auth.currentUser.uid,
+          email: auth.currentUser.email || '',
+          username: data.username,
+          password,
+        }),
+      });
+      localStorage.removeItem('orbit-pending-signup');
+      return `Account "${data.username}" is ready!`;
+    }
+
+    return `Username "${data.username}" created! Now click Continue with Google once to activate your Orbit code.`;
   };
 
   const handleSearchCode = async (e: React.FormEvent) => {
@@ -615,6 +741,27 @@ function OrbitApp() {
     );
   }
 
+  // Standalone Admin session works directly WITHOUT requiring Google email sign-in
+  if (inAdminPanel && adminToken) {
+    return (
+      <>
+        <AdminPanel
+          adminToken={adminToken}
+          onTokenChange={(t) => persistAdminToken(t)}
+          onExit={exitAdminPanel}
+          onNotify={notify}
+          firebaseOk={firebaseOk}
+          apiOk={apiOk}
+          apiLabel={apiLabel}
+          onRefreshStatus={() => void checkSystemStatus(true)}
+          isGoogleLinked={Boolean(user)}
+          onLinkGoogle={handleGoogleSignIn}
+        />
+        <OfflineBanner />
+      </>
+    );
+  }
+
   if (!user) {
     return (
       <>
@@ -623,6 +770,7 @@ function OrbitApp() {
           onToggleTheme={toggleTheme}
           onGoogleSignIn={handleGoogleSignIn}
           onCredentialLogin={handleCredentialLogin}
+          onCredentialSignup={handleCredentialSignup}
           firebaseOk={firebaseOk}
           apiOk={apiOk}
           apiLabel={apiLabel}
@@ -634,28 +782,37 @@ function OrbitApp() {
     );
   }
 
-  if (inAdminPanel && adminToken) {
-    return (
-      <>
-        <AdminPanel
-          adminToken={adminToken}
-          onTokenChange={(t) => persistAdminToken(t)}
-          onExit={() => setInAdminPanel(false)}
-          onNotify={notify}
-          firebaseOk={firebaseOk}
-          apiOk={apiOk}
-          apiLabel={apiLabel}
-          onRefreshStatus={() => void checkSystemStatus(true)}
-        />
-        <OfflineBanner />
-      </>
-    );
-  }
-
   if (!profile) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#F7F8FA] dark:bg-[#0B0F19]">
-        <p className="text-sm font-medium text-slate-500">Preparing your Orbit code…</p>
+      <div className="flex min-h-dvh items-center justify-center bg-[#F7F8FA] px-6 dark:bg-[#0B0F19]">
+        <div className="max-w-sm text-center">
+          <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+            {profileError ? 'Could not load your Orbit profile' : 'Preparing your Orbit code…'}
+          </p>
+          {profileError && (
+            <>
+              <p className="mt-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
+                {profileError}
+              </p>
+              <div className="mt-4 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setProfileRetryTick((t) => t + 1)}
+                  className="rounded-xl bg-indigo-700 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-800"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void signOut(auth)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  Sign out
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
     );
   }

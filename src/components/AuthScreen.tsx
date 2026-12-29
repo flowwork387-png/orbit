@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Lock, Moon, ShieldCheck, Sun, User } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Lock, Moon, ShieldCheck, Sun, User } from 'lucide-react';
 import { NOVA_AVATAR_URL } from '../lib/constants';
 import { PWAInstallButton } from './PWAInstallButton';
 import { StatusLights } from './StatusLights';
@@ -9,6 +9,7 @@ interface AuthScreenProps {
   onToggleTheme: () => void;
   onGoogleSignIn: () => Promise<void>;
   onCredentialLogin: (username: string, password: string) => Promise<void>;
+  onCredentialSignup: (displayName: string, username: string, password: string) => Promise<string>;
   firebaseOk: boolean | null;
   apiOk: boolean | null;
   apiLabel?: string;
@@ -21,19 +22,31 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onToggleTheme,
   onGoogleSignIn,
   onCredentialLogin,
+  onCredentialSignup,
   firebaseOk,
   apiOk,
   apiLabel,
   onRefreshStatus,
   error,
 }) => {
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState('');
+  const [localInfo, setLocalInfo] = useState('');
+
+  const switchMode = (next: 'signin' | 'signup') => {
+    setMode(next);
+    setLocalError('');
+    setLocalInfo('');
+  };
 
   const handleGoogle = async () => {
     setLocalError('');
+    setLocalInfo('');
     setBusy(true);
     try {
       await onGoogleSignIn();
@@ -47,6 +60,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError('');
+    setLocalInfo('');
     if (!username.trim() || !password) {
       setLocalError('Enter your username and password.');
       return;
@@ -56,6 +70,38 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       await onCredentialLogin(username.trim(), password);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Invalid username or password.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSignup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError('');
+    setLocalInfo('');
+    if (displayName.trim().length < 2) {
+      setLocalError('Enter your name (at least 2 characters).');
+      return;
+    }
+    if (!/^[a-zA-Z0-9._-]{3,28}$/.test(username.trim())) {
+      setLocalError('Username must be 3–28 letters, numbers, dots, or underscores.');
+      return;
+    }
+    if (password.length < 6) {
+      setLocalError('Password must be at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setLocalError('Passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const msg = await onCredentialSignup(displayName.trim(), username.trim(), password);
+      setLocalInfo(msg);
+      setConfirmPassword('');
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Could not create account.');
     } finally {
       setBusy(false);
     }
@@ -125,61 +171,175 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
         </section>
 
-        {/* Right unified normal sign-in card (no visible Admin Panel UI) */}
+        {/* Right Sign in / Sign up card */}
         <section className="flex flex-col justify-center rounded-3xl border border-slate-200 bg-white p-7 dark:border-slate-800 dark:bg-slate-900 sm:p-9 lg:col-span-5">
-          <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-            Sign in to Orbit
+          {/* Clean mode switcher */}
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+            <button
+              type="button"
+              onClick={() => switchMode('signin')}
+              className={`min-h-[38px] rounded-lg text-xs font-semibold transition ${
+                mode === 'signin'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('signup')}
+              className={`min-h-[38px] rounded-lg text-xs font-semibold transition ${
+                mode === 'signup'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              Sign up
+            </button>
+          </div>
+
+          <h2 className="mt-5 text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
+            {mode === 'signin' ? 'Sign in to Orbit' : 'Create your Orbit account'}
           </h2>
           <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-            Use your username and password, or continue with Google to verify your account.
+            {mode === 'signin'
+              ? 'Use your username and password (admin logs in directly without email), or continue with Google.'
+              : 'Pick a username and password, or create your account directly with Google.'}
           </p>
 
-          <form onSubmit={handleLogin} className="mt-6 space-y-3.5">
-            <div>
-              <label htmlFor="orbit-username" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Username
-              </label>
-              <div className="relative mt-1.5">
-                <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="orbit-username"
-                  type="text"
-                  autoComplete="username"
-                  placeholder="Enter username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
-                />
+          {mode === 'signin' ? (
+            <form onSubmit={handleLogin} className="mt-5 space-y-3.5">
+              <div>
+                <label htmlFor="orbit-username" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Username
+                </label>
+                <div className="relative mt-1.5">
+                  <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="orbit-username"
+                    type="text"
+                    autoComplete="username"
+                    placeholder="Enter username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label htmlFor="orbit-password" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Password
-              </label>
-              <div className="relative mt-1.5">
-                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="orbit-password"
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder="Enter password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
-                />
+              <div>
+                <label htmlFor="orbit-password" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Password
+                </label>
+                <div className="relative mt-1.5">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="orbit-password"
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder="Enter password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
+                  />
+                </div>
               </div>
-            </div>
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-700 px-5 text-sm font-medium text-white transition hover:bg-indigo-800 disabled:opacity-60"
-            >
-              <span>{busy ? 'Signing in…' : 'Sign in'}</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-700 px-5 text-sm font-medium text-white transition hover:bg-indigo-800 disabled:opacity-60"
+              >
+                <span>{busy ? 'Signing in…' : 'Sign in'}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSignup} className="mt-5 space-y-3">
+              <div>
+                <label htmlFor="orbit-signup-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Full name
+                </label>
+                <div className="relative mt-1">
+                  <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="orbit-signup-name"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="Your display name"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="orbit-signup-username" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Username
+                </label>
+                <div className="relative mt-1">
+                  <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="orbit-signup-username"
+                    type="text"
+                    autoComplete="username"
+                    placeholder="Choose a username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="orbit-signup-password" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Password
+                  </label>
+                  <div className="relative mt-1">
+                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="orbit-signup-password"
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="6+ characters"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="orbit-signup-confirm" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Confirm
+                  </label>
+                  <div className="relative mt-1">
+                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="orbit-signup-confirm"
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="Repeat password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-700 px-5 text-sm font-medium text-white transition hover:bg-indigo-800 disabled:opacity-60"
+              >
+                <span>{busy ? 'Creating account…' : 'Create account'}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+          )}
 
           <div className="my-5 flex items-center gap-3">
             <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
@@ -197,20 +357,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <ArrowRight className="h-4 w-4" />
           </button>
 
+          {localInfo && (
+            <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{localInfo}</span>
+            </div>
+          )}
+
           {shownError && (
             <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
               {shownError}
             </div>
           )}
 
-          <div className="mt-6 flex items-start gap-2.5 border-t border-slate-100 pt-5 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
+          <div className="mt-5 flex items-start gap-2.5 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
             <p>
-              By continuing you confirm you are 18+. Verify once with Google, then stay signed in persistently or set your own username and password in Settings.
+              {mode === 'signin'
+                ? 'New here? Switch to Sign up or click Continue with Google. Admin accounts sign in directly with username & password.'
+                : 'Already have a Google account? Just click Continue with Google to jump straight in.'}
             </p>
           </div>
 
-          <div className="mt-5">
+          <div className="mt-4">
             <PWAInstallButton />
           </div>
           <p className="mt-4 text-center text-[11px] text-slate-400 dark:text-slate-500">
