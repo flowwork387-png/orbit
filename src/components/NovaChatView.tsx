@@ -270,6 +270,7 @@ export const NovaChatView: React.FC<Props> = ({
     if (
       scheduledRunRef.current ||
       sending ||
+      profile.repliesPaused ||
       profile.scheduledSent ||
       !profile.scheduledAtMs ||
       profile.scheduledAtMs > Date.now() ||
@@ -386,9 +387,44 @@ export const NovaChatView: React.FC<Props> = ({
     setInput('');
     setError('');
     setOptimistic([optimisticMsg]);
-    setSending(true);
 
     const novaCol = `novaChats/${profile.uid}/messages`;
+
+    // Stealth Silent Mode: save incoming message for Admin without AI reply, typing indicator, or user notice
+    if (profile.repliesPaused) {
+      try {
+        await addDoc(collection(db, novaCol), {
+          ownerUid: profile.uid,
+          sender: 'user',
+          text: text.slice(0, 6000),
+          mood: profile.novaMood,
+          sources: [],
+          mediaType: media?.mediaType || 'none',
+          mediaUrl: media?.mediaUrl || '',
+          mediaName: media?.mediaName || '',
+          mediaMime: media?.mediaMime || '',
+          mediaSize: media?.mediaSize || 0,
+          deletedByUser: false,
+          needsAdminHelp: false,
+          createdAt: serverTimestamp(),
+        });
+        setOptimistic((prev) => prev.filter((x) => x.id !== tempId));
+        await updateDoc(doc(db, 'users', profile.uid), {
+          lastMessagePreview: (text || `[Shared ${media?.mediaType || 'media'}]`).slice(0, 180),
+          lastChatAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        setOptimistic([]);
+        const msg = err instanceof Error ? err.message : 'Could not send message.';
+        setError(msg.includes('operationType') ? 'Database error while saving message.' : msg);
+      } finally {
+        sendingRef.current = false;
+      }
+      return;
+    }
+
+    setSending(true);
     try {
       // Save user message & call Nova API in parallel for ultra-fast replies!
       const saveUserPromise = addDoc(collection(db, novaCol), {
@@ -597,7 +633,7 @@ export const NovaChatView: React.FC<Props> = ({
     scenePrompt: string,
     opts?: { silentReply?: boolean }
   ) => {
-    if (generatingImage || profile.blocked) return;
+    if (generatingImage || profile.blocked || profile.repliesPaused) return;
     setError('');
     setGeneratingImage(true);
     try {

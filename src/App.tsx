@@ -778,7 +778,7 @@ function OrbitApp() {
 
   // Autonomous reminder trigger engine (fires without Admin whenever due!)
   useEffect(() => {
-    if (!authReady || !user || !profile || novaReminders.length === 0) return;
+    if (!authReady || !user || !profile || profile.repliesPaused || novaReminders.length === 0) return;
 
     const fireReminder = async (rem: NovaReminder) => {
       if (triggeredRemindersRef.current.has(rem.id)) return;
@@ -938,7 +938,7 @@ function OrbitApp() {
 
     const tryAutoPing = async () => {
       const p = latestProfileRef.current;
-      if (!p || p.blocked || p.onboardingComplete === false) return;
+      if (!p || p.blocked || p.repliesPaused || p.onboardingComplete === false) return;
       if (p.autoPingEnabled === false) return;
       if (p.autoPingMinutes === 0) return;
       if (autoPingInFlightRef.current) return;

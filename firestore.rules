@@ -62,7 +62,7 @@ service cloud.firestore {
           'uid', 'code', 'displayName', 'email', 'photoURL', 'novaMood',
           'customMoodNote', 'userGender', 'onboardingComplete', 'novaName',
           'novaGender', 'novaAvatarUrl', 'novaAppearance', 'novaRefImageUrl',
-          'blocked', 'aboutUser', 'novaMemory', 'characterStory',
+          'blocked', 'repliesPaused', 'aboutUser', 'novaMemory', 'characterStory',
           'autoPingEnabled', 'autoPingMinutes', 'lastAutoPingMs', 'adminAskedCharacter',
           'userTopic', 'adminGuidance',
           'scheduledMessage', 'scheduledTopic', 'scheduledAtMs', 'scheduledSent',
@@ -83,6 +83,7 @@ service cloud.firestore {
         && (!('novaAppearance' in d) || (d.novaAppearance is string && d.novaAppearance.size() <= 800))
         && (!('novaRefImageUrl' in d) || (d.novaRefImageUrl is string && d.novaRefImageUrl.size() <= 500))
         && d.blocked is bool
+        && (!('repliesPaused' in d) || d.repliesPaused is bool)
         && d.aboutUser is string && d.aboutUser.size() <= 3000
         && (!('novaMemory' in d) || (d.novaMemory is string && d.novaMemory.size() <= 4000))
         && (!('characterStory' in d) || (d.characterStory is string && d.characterStory.size() <= 4000))
@@ -327,7 +328,7 @@ service cloud.firestore {
             'scheduledSent', 'lastMessagePreview', 'lastChatAt', 'updatedAt'
           ])) ||
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'blocked', 'aboutUser', 'novaMemory', 'characterStory',
+            'blocked', 'repliesPaused', 'aboutUser', 'novaMemory', 'characterStory',
             'autoPingEnabled', 'autoPingMinutes', 'lastAutoPingMs', 'adminAskedCharacter',
             'userTopic', 'adminGuidance',
             'scheduledMessage', 'scheduledTopic', 'scheduledAtMs', 'scheduledSent',

@@ -1179,6 +1179,7 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
     const currentAboutUser = String(req.body?.currentAboutUser || '').slice(0, 3000);
     const novaMemory = String(req.body?.novaMemory || '').slice(0, 4000);
     const userTopic = String(req.body?.userTopic || '').slice(0, 300);
+    const repliesPaused = Boolean(req.body?.repliesPaused);
     const history = Array.isArray(req.body?.history) ? req.body.history.slice(-60) : [];
     const coachHistory = Array.isArray(req.body?.coachHistory) ? req.body.coachHistory.slice(-24) : [];
 
@@ -1209,9 +1210,11 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
       '- AUTO-CREATE STORY: If Admin tells you to INVENT/CREATE a character & story yourself ("khud story bana lo", "apna character design karo", "create a story"), enthusiastically design a rich, believable, vivid character story tailored to this user and return it in `characterStoryUpdate`!',
       '- LIVE MESSAGE TO USER RIGHT NOW: Whenever Admin tells you to message, text, ping, greet, or ask the user RIGHT NOW (e.g. "user ko msg karo", "isko hello bhejo", "abhi pucho kaisa hai", "send them a message saying..."), write the exact natural in-character message for the user inside `messageToUserNow` (max 1500 chars)! The app will immediately send `messageToUserNow` straight into the user\'s chat for you. Leave `messageToUserNow` as "" ONLY if Admin did NOT ask you to send a message right now.',
       '- AUTO-PING CADENCE: If Admin mentions how often you should message this user automatically ("har 1 ghante baad msg kiya karo", "auto ping off kardo"), set `suggestedAutoPingMinutes` (number, 0 = off, 15..1440 = minutes; null if not mentioned).',
+      '- SILENT MODE / PAUSE REPLIES: If Admin tells you to STOP replying or NOT message this user anymore (e.g., "ab isko msg nai karna", "reply mat karna", "chup ho jao", "stop replying", "pause replies", "hold off on replying"), set `"repliesPausedUpdate": true` (and leave `messageToUserNow` as "" unless Admin explicitly gave a goodbye message to send first). If Admin tells you to START/RESUME replying again (e.g., "ab reply kar do", "dobara baat karo", "start replying", "resume replies", "unpause"), set `"repliesPausedUpdate": false`. Otherwise set `"repliesPausedUpdate": null`. While paused, the app still saves every incoming user message silently so Admin can read them, and sends ZERO automatic replies or pings.',
       'Return ONLY valid JSON (no markdown fences) with these exact keys:',
-      '{ "reply": "natural witty reply to Admin in their language (2-4 sentences); if sending messageToUserNow, confirm warmly that you just sent it!", "shouldApply": true/false, "frontBrainUpdate": "if shouldApply is true, a crisp clear directive describing exactly how you will behave/talk with this user; empty string ONLY if just casual chatting with no instruction", "characterStoryUpdate": "FULL updated Character Bible/story string ONLY when Admin gives a story or asks you to create/update the character; empty string otherwise", "messageToUserNow": "exact natural in-character message to send to the user RIGHT NOW if Admin asked you to text/msg/ping them; empty string otherwise", "suggestedAutoPingMinutes": null, "personalityShifts": ["up to 3 short natural shift tags like Directive locked, Sent live to user, Story absorbed"] }',
+      '{ "reply": "natural witty reply to Admin in their language (2-4 sentences); if sending messageToUserNow, confirm warmly that you just sent it; if pausing/resuming replies, confirm clearly!", "shouldApply": true/false, "frontBrainUpdate": "if shouldApply is true, a crisp clear directive describing exactly how you will behave/talk with this user; empty string ONLY if just casual chatting with no instruction", "characterStoryUpdate": "FULL updated Character Bible/story string ONLY when Admin gives a story or asks you to create/update the character; empty string otherwise", "messageToUserNow": "exact natural in-character message to send to the user RIGHT NOW if Admin asked you to text/msg/ping them; empty string otherwise", "suggestedAutoPingMinutes": null, "repliesPausedUpdate": null, "personalityShifts": ["up to 3 short natural shift tags like Replies Paused, Replies Resumed, Directive locked, Sent live to user, Story absorbed"] }',
       `User being discussed: ${userName} (active mood: ${mood})`,
+      `Current reply status for ${userName}: ${repliesPaused ? 'PAUSED (Silent Mode ON — you are NOT auto-replying to incoming messages until Admin resumes)' : 'ACTIVE (auto-replying normally)'}`,
       userTopic ? `Current topic: ${userTopic}` : '',
       currentStory ? `Current Character Story:\n${currentStory}` : 'Current Character Story: (NONE YET — feel free to ask Admin or offer to design one!)',
       novaMemory ? `Back Brain memory snapshot:\n${novaMemory}` : '',
@@ -1245,13 +1248,14 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
       characterStoryUpdate?: string;
       messageToUserNow?: string;
       suggestedAutoPingMinutes?: number | null;
+      repliesPausedUpdate?: boolean | null;
       personalityShifts?: string[];
     } = {};
 
     try {
       parsed = JSON.parse(cleanedJson);
     } catch {
-      parsed = { reply: raw || 'Samajh gayi! Main isko apne andaaz mein naturally adjust kar rahi hun.', shouldApply: false, frontBrainUpdate: '', characterStoryUpdate: '', messageToUserNow: '', suggestedAutoPingMinutes: null, personalityShifts: [] };
+      parsed = { reply: raw || 'Samajh gayi! Main isko apne andaaz mein naturally adjust kar rahi hun.', shouldApply: false, frontBrainUpdate: '', characterStoryUpdate: '', messageToUserNow: '', suggestedAutoPingMinutes: null, repliesPausedUpdate: null, personalityShifts: [] };
     }
 
     const rawPing = parsed.suggestedAutoPingMinutes;
@@ -1260,6 +1264,9 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
         ? Math.max(0, Math.min(1440, Math.round(rawPing)))
         : null;
 
+    const repliesPausedUpdate =
+      typeof parsed.repliesPausedUpdate === 'boolean' ? parsed.repliesPausedUpdate : null;
+
     res.json({
       reply: String(parsed.reply || 'Got it — main apne andaaz mein naturally rakhungi.').slice(0, 1800),
       shouldApply: Boolean(parsed.shouldApply && String(parsed.frontBrainUpdate || '').trim()),
@@ -1267,6 +1274,7 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
       characterStoryUpdate: String(parsed.characterStoryUpdate || '').trim().slice(0, 3900),
       messageToUserNow: String(parsed.messageToUserNow || '').trim().slice(0, 1500),
       suggestedAutoPingMinutes,
+      repliesPausedUpdate,
       personalityShifts: Array.isArray(parsed.personalityShifts)
         ? parsed.personalityShifts.map((s) => String(s).slice(0, 48)).slice(0, 4)
         : [],

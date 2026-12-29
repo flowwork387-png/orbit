@@ -9,6 +9,8 @@ import {
   RefreshCw,
   Send,
   Sparkles,
+  Volume2,
+  VolumeX,
   Wand2,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -241,6 +243,7 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
           currentAboutUser: selectedUser.aboutUser || '',
           novaMemory: selectedUser.novaMemory || '',
           userTopic: selectedUser.userTopic || '',
+          repliesPaused: Boolean(selectedUser.repliesPaused),
           history: userMessages.slice(-60).map((m) => ({
             sender: m.sender,
             text: m.text,
@@ -261,6 +264,7 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
         characterStoryUpdate?: string;
         messageToUserNow?: string;
         suggestedAutoPingMinutes?: number | null;
+        repliesPausedUpdate?: boolean | null;
         personalityShifts?: string[];
         error?: string;
       };
@@ -300,6 +304,15 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
         shifts.push(clamped > 0 ? `Auto-ping: ${clamped}m` : 'Auto-ping: Off');
       }
 
+      // Apply Silent Mode / Pause Replies command if Admin told Nova to stop or resume replying
+      let pausedChangedTo: boolean | null = null;
+      if (typeof data.repliesPausedUpdate === 'boolean') {
+        pausedChangedTo = data.repliesPausedUpdate;
+        userUpdates.repliesPaused = pausedChangedTo;
+        const label = pausedChangedTo ? 'Replies Paused' : 'Replies Active';
+        if (!shifts.includes(label)) shifts.unshift(label);
+      }
+
       // LIVE SEND TO USER RIGHT NOW when Admin asks Nova to text/msg/ping the user
       const liveMsg = (data.messageToUserNow || '').trim().slice(0, 1500);
       let sentLiveToUser = false;
@@ -332,11 +345,15 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
         await updateDoc(doc(db, 'users', selectedUser.uid), userUpdates);
         setLastShifts(shifts.slice(0, 5));
         onNotifyToast(
-          sentLiveToUser
-            ? `Message sent live to ${selectedUser.displayName}!`
-            : newStory
-              ? 'Character story updated & locked in!'
-              : 'Directive saved & active in Front Brain!'
+          pausedChangedTo === true
+            ? `Replies paused for ${selectedUser.displayName}. Incoming messages will save silently.`
+            : pausedChangedTo === false
+              ? `Replies resumed for ${selectedUser.displayName}!`
+              : sentLiveToUser
+                ? `Message sent live to ${selectedUser.displayName}!`
+                : newStory
+                  ? 'Character story updated & locked in!'
+                  : 'Directive saved & active in Front Brain!'
         );
       }
 
@@ -355,6 +372,25 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
       onNotifyToast(err instanceof Error ? err.message : 'Message failed.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleToggleRepliesPaused = async () => {
+    if (!selectedUser) return;
+    const nextPaused = !selectedUser.repliesPaused;
+    try {
+      await updateDoc(doc(db, 'users', selectedUser.uid), {
+        repliesPaused: nextPaused,
+        updatedAt: serverTimestamp(),
+      });
+      setLastShifts([nextPaused ? 'Replies Paused' : 'Replies Active']);
+      onNotifyToast(
+        nextPaused
+          ? `Silent Mode ON: ${selectedUser.displayName}'s messages will save silently with no replies.`
+          : `Replies resumed for ${selectedUser.displayName}!`
+      );
+    } catch (err) {
+      onNotifyToast(err instanceof Error ? err.message : 'Could not update reply status.');
     }
   };
 
@@ -657,6 +693,11 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
                       }`}
                     />
                     <p className="truncate text-xs font-semibold">{u.displayName}</p>
+                    {u.repliesPaused && (
+                      <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                        Paused
+                      </span>
+                    )}
                   </div>
                   <p className="truncate pl-3.5 font-code text-[10px] text-slate-500">
                     {online ? 'Online' : u.novaMood} · {u.code}
@@ -703,6 +744,29 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleRepliesPaused()}
+                  title={
+                    selectedUser.repliesPaused
+                      ? 'Silent Mode is ON — incoming messages save with no AI replies. Click to resume.'
+                      : 'Pause automatic AI replies and check-ins for this user'
+                  }
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 text-[11px] font-medium transition ${
+                    selectedUser.repliesPaused
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/70 dark:text-amber-200'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  {selectedUser.repliesPaused ? (
+                    <VolumeX className="h-3.5 w-3.5" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {selectedUser.repliesPaused ? 'Paused' : 'Replies On'}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowStoryStudio((v) => !v)}

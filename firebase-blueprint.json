@@ -38,6 +38,7 @@
         "novaAppearance": { "type": "string", "maxLength": 800 },
         "novaRefImageUrl": { "type": "string", "maxLength": 500 },
         "blocked": { "type": "boolean" },
+        "repliesPaused": { "type": "boolean", "description": "When true (Admin only), Nova saves incoming user messages silently without replying or auto-pinging." },
         "aboutUser": { "type": "string", "maxLength": 3000 },
         "novaMemory": { "type": "string", "maxLength": 4000 },
         "characterStory": { "type": "string", "maxLength": 4000 },

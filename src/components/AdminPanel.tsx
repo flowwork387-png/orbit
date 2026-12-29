@@ -16,6 +16,8 @@ import {
   Shield,
   Sliders,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -364,6 +366,27 @@ export const AdminPanel: React.FC<Props> = ({
         updatedAt: serverTimestamp(),
       });
       showToast(selectedUser.blocked ? 'User unblocked.' : 'User blocked.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${selectedUser.uid}`);
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const toggleRepliesPaused = async () => {
+    if (!selectedUser) return;
+    setBusyAction('pauseReplies');
+    const nextPaused = !selectedUser.repliesPaused;
+    try {
+      await updateDoc(doc(db, 'users', selectedUser.uid), {
+        repliesPaused: nextPaused,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        nextPaused
+          ? `Replies paused for ${selectedUser.displayName}. Incoming messages will save silently.`
+          : `Replies resumed for ${selectedUser.displayName}.`
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${selectedUser.uid}`);
     } finally {
@@ -835,7 +858,7 @@ export const AdminPanel: React.FC<Props> = ({
                           {online ? 'Online' : formatLastSeen(u.lastSeenMs)}
                         </span>
                         {' · '}
-                        {u.code} · {u.novaMood}{u.blocked ? ' · Blocked' : ''}
+                        {u.code} · {u.novaMood}{u.repliesPaused ? ' · Paused' : ''}{u.blocked ? ' · Blocked' : ''}
                       </p>
                       {u.lastMessagePreview && (
                         <p className="mt-1 truncate pl-4.5 text-xs text-slate-500 dark:text-slate-400">
@@ -908,6 +931,23 @@ export const AdminPanel: React.FC<Props> = ({
                         className="min-h-[40px] rounded-xl bg-indigo-700 px-3.5 text-xs font-medium text-white transition hover:bg-indigo-800 disabled:opacity-60"
                       >
                         {busyAction === 'analyze' ? 'Analyzing…' : 'Analyze user'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction === 'pauseReplies'}
+                        onClick={toggleRepliesPaused}
+                        className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-medium transition ${
+                          selectedUser.repliesPaused
+                            ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {selectedUser.repliesPaused ? (
+                          <VolumeX className="h-3.5 w-3.5" />
+                        ) : (
+                          <Volume2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>{selectedUser.repliesPaused ? 'Resume Replies' : 'Pause Replies'}</span>
                       </button>
                       <button
                         type="button"

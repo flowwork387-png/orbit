@@ -44,6 +44,7 @@ export interface UserProfile {
   novaAppearance?: string;
   novaRefImageUrl?: string;
   blocked: boolean;
+  repliesPaused?: boolean;
   aboutUser: string;
   novaMemory?: string;
   characterStory?: string;
