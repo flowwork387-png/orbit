@@ -7,8 +7,10 @@ import {
   Settings,
 } from 'lucide-react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -155,9 +157,19 @@ function OrbitApp() {
     }
   };
 
-  // Boot connection check + Auth listener
+  // Boot connection check + redirect sign-in completion + Auth listener
   useEffect(() => {
     void checkSystemStatus(false);
+    getRedirectResult(auth).catch((err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Add "${window.location.hostname}" to Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (err instanceof Error && err.message) {
+        setAuthError(err.message);
+      }
+    });
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -465,9 +477,36 @@ function OrbitApp() {
     return unsub;
   }, [authReady, user?.uid, activeView]);
 
+  const signInWithGoogleSmart = async () => {
+    if (typeof window !== 'undefined' && typeof window.open !== 'function') {
+      await signInWithRedirect(auth, googleProvider);
+      return;
+    }
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        throw new Error(
+          `Add "${window.location.hostname}" to Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      }
+      if (
+        msg.includes('window.open') ||
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      throw err;
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setAuthError('');
-    await signInWithPopup(auth, googleProvider);
+    await signInWithGoogleSmart();
   };
 
   const handleCredentialLogin = async (username: string, password: string) => {
@@ -489,7 +528,7 @@ function OrbitApp() {
     if (data.role === 'admin' && data.token) {
       persistAdminToken(data.token);
       if (!auth.currentUser) {
-        await signInWithPopup(auth, googleProvider);
+        await signInWithGoogleSmart();
       }
       setInAdminPanel(true);
       return;
@@ -497,7 +536,7 @@ function OrbitApp() {
 
     // Regular verified user login — restore Firebase Auth session via Google if needed on a new browser
     if (!auth.currentUser) {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogleSmart();
     }
   };
 

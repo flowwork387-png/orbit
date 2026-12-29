@@ -10,9 +10,10 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_VERCEL = Boolean(process.env.VERCEL);
 
-// Persistent local directories (excluded from git)
-const DATA_DIR = path.resolve(__dirname, 'data');
+// Persistent local directories (excluded from git); Vercel serverless only allows writing to /tmp
+const DATA_DIR = IS_VERCEL ? path.join('/tmp', 'orbit-data') : path.resolve(__dirname, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const ADMIN_FILE = path.join(DATA_DIR, 'admin-auth.json');
 const USERS_AUTH_FILE = path.join(DATA_DIR, 'user-auth.json');
@@ -1217,7 +1218,12 @@ async function start() {
   });
 }
 
-start().catch((err) => {
-  console.error('Failed to start Orbit server:', err);
-  process.exit(1);
-});
+export { app };
+export default app;
+
+if (!IS_VERCEL) {
+  start().catch((err) => {
+    console.error('Failed to start Orbit server:', err);
+    process.exit(1);
+  });
+}
