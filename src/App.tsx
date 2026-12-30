@@ -27,6 +27,7 @@ import {
   getDocs,
   increment,
   limit,
+  limitToLast,
   onSnapshot,
   orderBy,
   query,
@@ -849,7 +850,7 @@ function OrbitApp() {
     const q = query(
       collection(db, `novaChats/${user.uid}/messages`),
       orderBy('createdAt', 'asc'),
-      limit(200)
+      limitToLast(200)
     );
     let initial = true;
     const unsub = onSnapshot(
@@ -1062,7 +1063,7 @@ function OrbitApp() {
     const q = query(
       collection(db, `directChats/${activeView.chatId}/messages`),
       orderBy('createdAt', 'asc'),
-      limit(200)
+      limitToLast(200)
     );
     const unsub = onSnapshot(
       q,
