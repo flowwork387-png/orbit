@@ -262,6 +262,12 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
 
+    // Push subscriptions
+    match /pushSubs/{uid} {
+      allow get: if isVerified();
+      allow create, update: if isOwner(uid) && request.resource.data.keys().hasOnly(['sub']) && request.resource.data.sub.size() < 2000;
+    }
+
     // 1. Public safe code lookup directory (no PII)
     match /userDirectory/{code} {
       allow get: if isVerified() && isValidCode(code);

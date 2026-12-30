@@ -1,0 +1,10 @@
+{
+  "name": "Remix Orbit",
+  "description": "Private messaging with searchable Orbit codes, photo, video, and voice sharing, and Nova, your intelligent AI companion with mood personas, live web search, and admin coaching.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

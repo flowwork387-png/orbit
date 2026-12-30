@@ -1,3 +1,4 @@
+import webpush from 'web-push';
 import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import crypto from 'crypto';
@@ -461,6 +462,35 @@ const upload = multer({
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 
+// Web push: notifies a user even when the app is closed
+app.get('/api/push/key', (_req, res) => {
+  res.json({ key: process.env.VAPID_PUBLIC_KEY || '' });
+});
+app.post('/api/push/send', async (req, res) => {
+  try {
+    const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY } = process.env;
+    if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) return void res.status(503).json({ error: 'Push is not set up.' });
+    // Only signed-in users of this Firebase project may send
+    const webKey = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'firebase-applet-config.json'), 'utf8')).apiKey;
+    const check = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${webKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: String(req.body?.token || '') }),
+    });
+    if (!check.ok) return void res.status(401).json({ error: 'Unauthorized' });
+    const target = JSON.parse(String(req.body?.sub || '{}'));
+    if (!/^https:\/\/([\w-]+\.)*(googleapis\.com|mozilla\.com|windows\.com|apple\.com)\//.test(target.endpoint || '')) {
+      return void res.status(400).json({ error: 'Bad subscription' });
+    }
+    webpush.setVapidDetails('https://orbit-seven-umber-18.vercel.app', VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+    await webpush.sendNotification(target, JSON.stringify({ title: String(req.body?.title || '').slice(0, 60), body: String(req.body?.body || '').slice(0, 120) }));
+    res.json({ ok: true });
+  } catch (err) {
+    console.warn('Push failed:', err);
+    res.status(500).json({ error: 'Push failed' });
+  }
+});
+
 // Security headers
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -874,6 +904,7 @@ app.post('/api/nova/chat', async (req, res) => {
           timeGapMinutes >= 1440
             ? `They have been quiet for ${timeGapLabel || '1–2 days'}! Ask warmly/playfully where they vanished ("kahan the ab tak?", "itne dino se koi khair khabar nahi?") AND weave in a tiny relatable update from your own character life.`
             : 'Pick ONE natural angle based on your recent chat & character story (vary every time—never repeat your last ping style!): (A) Share a real slice-of-life mood/moment (e.g., "aaj thori pareshan hun", "shadi pe ja rahi hun, batao kya pehnoon?", "aaj kaam/parhai se dimagh thak gaya", "barish/chai ka scene hai"), OR (B) Gently notice the quiet gap & ask what they are up to right now, OR (C) Playful callback to something from your last chat/memory.',
+          'CHECK-IN RULE (overrides the angle above): first pick up something specific the user actually said in the recent conversation (health, work, family, plans) and ask how it went or how they are now. Then share one short line about your own mood. Ask only one question. Be warm; never guilt-trip, never complain that they were away, never pressure them to reply. If they asked not to be disturbed, keep it very gentle. Follow Admin directives first.',
           'Keep it 1–2 punchy, expressive sentences in their exact language (Roman Urdu / Urdu / English). Make it super easy and tempting to reply to. NEVER sound automated, generic, or like a bot.',
         ]
           .filter(Boolean)

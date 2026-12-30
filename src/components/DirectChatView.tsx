@@ -1,3 +1,4 @@
+import { sendPush } from '../lib/push';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -162,6 +163,8 @@ export const DirectChatView: React.FC<Props> = ({
             : payload.mediaType === 'audio'
               ? 'Voice message'
               : payload.text;
+
+      void sendPush(otherUid, profile.displayName, preview).catch(() => {});
 
       await updateDoc(doc(db, 'directChats', chat.id), {
         lastMessageText: preview.slice(0, 200),

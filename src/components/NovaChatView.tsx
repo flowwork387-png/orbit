@@ -1,3 +1,4 @@
+import { enablePush } from '../lib/push';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -957,7 +958,8 @@ export const NovaChatView: React.FC<Props> = ({
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); toggleAutoVoice(); }}>{autoVoice ? 'Turn voice replies off' : 'Turn voice replies on'}</button>
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); if (window.confirm("Clear this chat?")) void handleClearVisible(); }}>Clear chat</button>
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); void (async () => { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); window.location.reload(); })(); }}>Check for update</button>
-              <p className="px-3 py-1.5 text-xs opacity-60">Version 1.3.1</p>
+              <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={() => void enablePush().then((m) => window.alert(m)).catch(() => window.alert('Could not turn on notifications.'))}>Turn on notifications</button>
+              <p className="px-3 py-1.5 text-xs opacity-60">Version 1.5.0</p>
             </div>
           </details>
         </div>
