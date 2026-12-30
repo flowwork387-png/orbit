@@ -1430,9 +1430,7 @@ function OrbitApp() {
         {/* Own searchable code bar */}
         <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-5 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
           <div className="min-w-0">
-            <p className="truncate text-xs font-medium text-slate-800 dark:text-slate-100">
-              {profile.displayName}
-            </p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">My code</p>
             <p className="font-code text-[11px] text-slate-500 dark:text-slate-400">
               {profile.code}
             </p>
@@ -1452,22 +1450,22 @@ function OrbitApp() {
         <form onSubmit={handleSearchCode} className="border-b border-slate-100 p-4 dark:border-slate-800">
           <div className="flex gap-2">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-500" />
               <input
                 type="text"
-                placeholder="Search ORB-XXXXXXXX"
+                placeholder="Friend's ORB code"
                 value={codeInput}
                 onChange={(e) => {
                   setCodeInput(e.target.value);
                   setSearchError('');
                 }}
-                className="font-code min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs uppercase text-slate-900 placeholder-slate-400 outline-none focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
+                className="font-code shadow-sm min-h-[46px] w-full rounded-full border border-indigo-200 bg-slate-50 pl-10 pr-3 text-xs uppercase text-slate-900 placeholder-slate-400 outline-none focus:border-indigo-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-indigo-500 dark:focus:bg-slate-800"
               />
             </div>
             <button
               type="submit"
               disabled={searching}
-              className="min-h-[42px] shrink-0 rounded-xl bg-indigo-700 px-3.5 text-xs font-medium text-white transition hover:bg-indigo-800 disabled:opacity-60"
+              className="min-h-[46px] shrink-0 rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 px-5 shadow-md text-xs font-medium text-white transition hover:bg-indigo-800 disabled:opacity-60"
             >
               {searching ? '…' : 'Open'}
             </button>
