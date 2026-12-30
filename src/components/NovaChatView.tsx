@@ -957,7 +957,7 @@ export const NovaChatView: React.FC<Props> = ({
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); toggleAutoVoice(); }}>{autoVoice ? 'Turn voice replies off' : 'Turn voice replies on'}</button>
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); if (window.confirm("Clear this chat?")) void handleClearVisible(); }}>Clear chat</button>
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); void (async () => { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); window.location.reload(); })(); }}>Check for update</button>
-              <p className="px-3 py-1.5 text-xs opacity-60">Version 1.3.0</p>
+              <p className="px-3 py-1.5 text-xs opacity-60">Version 1.3.1</p>
             </div>
           </details>
         </div>

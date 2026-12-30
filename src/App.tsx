@@ -1210,9 +1210,13 @@ function OrbitApp() {
       const target = snap.data() as UserDirectoryEntry;
       const chatId = getDirectChatId(profile.uid, target.uid);
       const chatRef = doc(db, 'directChats', chatId);
-      const chatSnap = await getDoc(chatRef);
+      // Rules deny reading a chat that does not exist yet, so treat that as "new chat"
+      const chatSnap = await getDoc(chatRef).catch((e: { code?: string }) => {
+        if (e?.code === 'permission-denied') return null;
+        throw e;
+      });
 
-      if (!chatSnap.exists()) {
+      if (!chatSnap || !chatSnap.exists()) {
         await setDoc(chatRef, {
           id: chatId,
           participants: [profile.uid, target.uid].sort(),
@@ -1238,7 +1242,7 @@ function OrbitApp() {
       setCodeInput('');
       openPane({ type: 'direct', chatId });
     } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `userDirectory/${cleaned}`);
+      setSearchError(`Could not open chat: ${String((err as Error)?.message || err).slice(0, 160)}`);
     } finally {
       setSearching(false);
     }
