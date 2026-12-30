@@ -1,3 +1,4 @@
+import { ChatLock } from './components/ChatLock';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
@@ -1686,6 +1687,7 @@ function OrbitApp() {
         } ${mobileShowPane && viewport.height === null ? 'inset-0' : ''}`}
       >
         {activeView.type === 'nova' && (
+          <ChatLock key="nova" chat="nova" onBack={goBackFromPane}>
           <NovaChatView
             profile={profile}
             messages={novaMessages}
@@ -1694,9 +1696,11 @@ function OrbitApp() {
             onBack={goBackFromPane}
             onNotify={pushAlert}
           />
+          </ChatLock>
         )}
 
         {activeView.type === 'direct' && activeDirectChat && (
+          <ChatLock key={activeDirectChat.id} chat={activeDirectChat.id} onBack={goBackFromPane}>
           <DirectChatView
             profile={profile}
             chat={activeDirectChat}
@@ -1704,6 +1708,7 @@ function OrbitApp() {
             onBack={goBackFromPane}
             onDeleteContact={() => handleDeleteContact(activeDirectChat)}
           />
+          </ChatLock>
         )}
 
         {activeView.type === 'settings' && (

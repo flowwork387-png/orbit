@@ -1206,6 +1206,12 @@ app.post('/api/admin/front-brain', requireAdminSession, async (req, res) => {
     const novaName = String(req.body?.novaName || 'Nova').slice(0, 32);
     const novaGender = String(req.body?.novaGender || 'female').slice(0, 16);
     const adminMessage = String(req.body?.adminMessage || '').trim().slice(0, 4000);
+    // "send: text" goes out exactly as written, labelled as from the admin, without asking the model
+    const direct = adminMessage.match(/^send\s*:\s*([\s\S]+)/i);
+    if (direct) {
+      res.json({ reply: 'Sending your message now.', messageToUserNow: `Admin: ${direct[1].trim()}`.slice(0, 1500), personalityShifts: [] });
+      return;
+    }
     const currentGuidance = String(req.body?.currentGuidance || '').slice(0, 4000);
     const currentStory = String(req.body?.currentStory || '').slice(0, 4000);
     const currentAboutUser = String(req.body?.currentAboutUser || '').slice(0, 3000);

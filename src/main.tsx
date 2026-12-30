@@ -6,7 +6,7 @@ createRoot(document.getElementById('root')!).render(<App />);
 
 // Version badge (change on every release) and periodic update check
 const badge = document.createElement('div');
-badge.textContent = 'v1.5.0';
+badge.textContent = 'v1.6.0';
 badge.style.cssText = 'position:fixed;bottom:2px;left:6px;z-index:9999;font-size:10px;opacity:.6;pointer-events:none';
 document.body.appendChild(badge);
 setInterval(() => void navigator.serviceWorker?.getRegistration().then((r) => r?.update()), 30 * 60 * 1000);

@@ -1,3 +1,4 @@
+import { manageChatLock } from './ChatLock';
 import { sendPush } from '../lib/push';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -401,6 +402,7 @@ export const DirectChatView: React.FC<Props> = ({
         >
           Clear chat
         </button>
+        <button type="button" aria-label="Chat lock" onClick={() => void manageChatLock(chat.id)} className="shrink-0 rounded-full px-2 py-2 text-base">🔒</button>
       </header>
 
       <div className="flex-1 overflow-y-auto px-4 py-5">
