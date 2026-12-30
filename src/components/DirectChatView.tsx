@@ -1,3 +1,4 @@
+import { RefreshBar } from './RefreshBar';
 import { manageChatLock } from './ChatLock';
 import { sendPush } from '../lib/push';
 import React, { useEffect, useRef, useState } from 'react';
@@ -92,9 +93,17 @@ export const DirectChatView: React.FC<Props> = ({
 
   const markedIdsRef = useRef<Set<string>>(new Set());
 
+  const lastMessageId = visibleMessages[visibleMessages.length - 1]?.id;
+  const firstScroll = useRef(true);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [visibleMessages.length]);
+    if (!lastMessageId) return;
+    // Jump straight to the end on open, then again after media has taken up space
+    const behavior: ScrollBehavior = firstScroll.current ? 'auto' : 'smooth';
+    firstScroll.current = false;
+    endRef.current?.scrollIntoView({ behavior });
+    const t = window.setTimeout(() => endRef.current?.scrollIntoView({ behavior }), 400);
+    return () => window.clearTimeout(t);
+  }, [lastMessageId]);
 
   // Mark incoming messages as delivered and seen when this chat is open & visible
   useEffect(() => {
@@ -366,6 +375,7 @@ export const DirectChatView: React.FC<Props> = ({
           </div>
         </details>
       </header>
+      <RefreshBar onDone={() => endRef.current?.scrollIntoView({ behavior: 'smooth' })} />
 
       <div className="flex-1 overflow-y-auto px-4 py-5">
         <div className="mx-auto flex max-w-3xl flex-col gap-3">

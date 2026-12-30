@@ -1,3 +1,4 @@
+import { RefreshBar } from './RefreshBar';
 import { manageChatLock } from './ChatLock';
 import { enablePush } from '../lib/push';
 import React, { useEffect, useRef, useState } from 'react';
@@ -251,9 +252,17 @@ export const NovaChatView: React.FC<Props> = ({
     return m > 0 ? `${h}h ${m}m` : `${h}h`;
   };
 
+  const lastMessageId = visibleMessages[visibleMessages.length - 1]?.id;
+  const firstScroll = useRef(true);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [visibleMessages.length, sending, uploading, generatingImage]);
+    if (!lastMessageId) return;
+    // Jump straight to the end on open, then again after media has taken up space
+    const behavior: ScrollBehavior = firstScroll.current ? 'auto' : 'smooth';
+    firstScroll.current = false;
+    endRef.current?.scrollIntoView({ behavior });
+    const t = window.setTimeout(() => endRef.current?.scrollIntoView({ behavior }), 400);
+    return () => window.clearTimeout(t);
+  }, [lastMessageId, sending, uploading, generatingImage]);
 
   useEffect(() => {
     return () => {
@@ -961,11 +970,12 @@ export const NovaChatView: React.FC<Props> = ({
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); void (async () => { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); window.location.reload(); })(); }}>Check for update</button>
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={() => void enablePush().then((m) => window.alert(m)).catch(() => window.alert('Could not turn on notifications.'))}>Turn on notifications</button>
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={() => void manageChatLock('nova')}>Chat lock (PIN)</button>
-              <p className="px-3 py-1.5 text-xs opacity-60">Version 1.8.2</p>
+              <p className="px-3 py-1.5 text-xs opacity-60">Version 1.9.0</p>
             </div>
           </details>
         </div>
       </header>
+      <RefreshBar onDone={() => endRef.current?.scrollIntoView({ behavior: 'smooth' })} />
 
       {showReminders && upcomingReminders.length > 0 && (
         <div className="border-b border-indigo-100 bg-indigo-50/70 px-4 py-2.5 dark:border-indigo-950 dark:bg-indigo-950/30">
