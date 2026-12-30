@@ -108,3 +108,11 @@
 .dark .nova-md code {
   background: rgba(255, 255, 255, 0.1);
 }
+
+/* v1.3 polish: cleaner header, softer chat background, readable input */
+header { box-shadow: 0 2px 12px rgb(15 23 42 / 0.08); position: relative; z-index: 20; }
+main, #root { background-image: radial-gradient(circle at 80% 0%, rgb(99 102 241 / 0.08), transparent 45%); }
+input, textarea { font-size: 16px !important; }
+button, summary { transition: transform .12s ease, background-color .15s ease; }
+button:active:not(:disabled), summary:active { transform: scale(.95); }
+:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
