@@ -19,7 +19,7 @@ import {
   addDoc,
   collection,
   doc,
-  limit,
+  limit, limitToLast,
   onSnapshot,
   orderBy,
   query,
@@ -175,7 +175,7 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
       query(
         collection(db, `novaChats/${selectedUid}/messages`),
         orderBy('createdAt', 'asc'),
-        limit(120)
+        limitToLast(1000)
       ),
       (snap) => {
         setUserMessages(
@@ -189,7 +189,7 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
       query(
         collection(db, `adminNotes/${selectedUid}/coachMessages`),
         orderBy('createdAt', 'asc'),
-        limit(100)
+        limitToLast(1000)
       ),
       (snap) => {
         setRoomMessages(
@@ -533,7 +533,7 @@ export const NovaBrainWorkspace: React.FC<Props> = ({
           timeGapLabel: gap.timeGapLabel,
           lastUserMsgLocalTime: gap.lastUserMsgLocalTime,
           silenceLabel: gap.silenceLabel,
-          history: userMessages.slice(-45).map((m) => ({
+          history: userMessages.slice(-100).map((m) => ({
             sender: m.sender,
             text: m.text,
             mediaType: m.mediaType || 'none',

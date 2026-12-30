@@ -811,7 +811,7 @@ app.post('/api/nova/chat', async (req, res) => {
     const isAutonomousPing = Boolean(req.body?.isAutonomousPing);
     const scheduledTopic = String(req.body?.scheduledTopic || '').slice(0, 300);
     const scheduledMessage = String(req.body?.scheduledMessage || '').slice(0, 1000);
-    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-45) : [];
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-100) : [];
 
     if (!message && !mediaUrl && !isScheduledFollowUp && !isAutonomousPing) {
       res.status(400).json({ error: 'Message cannot be empty.' });
