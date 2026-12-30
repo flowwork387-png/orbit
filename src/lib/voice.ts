@@ -102,13 +102,22 @@ function scoreVoice(voice: SpeechSynthesisVoice, gender: VoiceGender): number {
   return score;
 }
 
-export function pickVoiceForGender(gender: VoiceGender): SpeechSynthesisVoice | null {
+function detectLang(t: string): 'ur' | 'hi' | 'en' {
+  if (/[\u0600-\u06FF]/.test(t)) return 'ur';
+  if (/[\u0900-\u097F]/.test(t)) return 'hi';
+  return /\b(hai|hain|nahi|nai|kya|aap|tum|mein|kar|ker|acha|theek|hun|hoon)\b/i.test(t) ? 'hi' : 'en';
+}
+
+export function pickVoiceForGender(gender: VoiceGender, lang = 'en'): SpeechSynthesisVoice | null {
   const voices = getAvailableVoices();
   if (voices.length === 0) return null;
   let best = voices[0];
   let bestScore = -999;
   for (const v of voices) {
-    const s = scoreVoice(v, gender);
+    const code = v.lang.toLowerCase();
+    // Matching language outranks gender hints
+    const match = lang === 'en' ? code.startsWith('en') : code.startsWith(lang) || (lang === 'ur' && code.startsWith('hi'));
+    const s = scoreVoice(v, gender) + (match ? 100 : 0) + (code.startsWith(lang) ? 20 : 0);
     if (s > bestScore) {
       bestScore = s;
       best = v;
@@ -136,12 +145,13 @@ export function speakWithGender(
   synth.cancel();
 
   const utter = new SpeechSynthesisUtterance(clean.slice(0, 1200));
-  const picked = pickVoiceForGender(gender);
+  const lang = detectLang(clean);
+  const picked = pickVoiceForGender(gender, lang);
   if (picked) {
     utter.voice = picked;
     utter.lang = picked.lang;
   } else {
-    utter.lang = 'en-IN';
+    utter.lang = lang === 'ur' ? 'ur-PK' : lang === 'hi' ? 'hi-IN' : 'en-IN';
   }
 
   // Subtle natural pitch & pacing matched to gender
