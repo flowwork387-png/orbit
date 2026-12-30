@@ -191,8 +191,9 @@ export const DirectChatView: React.FC<Props> = ({
         mediaMime: '',
         mediaSize: 0,
       });
-    } catch {
-      setError('Could not send message.');
+    } catch (err) {
+      setInput(text);
+      setError(`Could not send message. ${String((err as Error)?.message || '').slice(0, 180)}`);
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -382,6 +383,21 @@ export const DirectChatView: React.FC<Props> = ({
             )}
           </div>
         )}
+        <button
+          type="button"
+          disabled={visibleMessages.length === 0}
+          onClick={async () => {
+            if (!window.confirm('Clear this chat? It will be removed from your account on all devices.')) return;
+            try {
+              for (const m of visibleMessages) await handleDeleteForMe(m);
+            } catch {
+              setError('Could not clear the whole chat. Try again.');
+            }
+          }}
+          className="shrink-0 rounded-full px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-40 dark:text-red-400 dark:hover:bg-slate-800"
+        >
+          Clear chat
+        </button>
       </header>
 
       <div className="flex-1 overflow-y-auto px-4 py-5">

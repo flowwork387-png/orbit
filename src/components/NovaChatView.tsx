@@ -14,11 +14,9 @@ import {
   Phone,
   Plus,
   Send,
-  SlidersHorizontal,
   Square,
   Trash2,
   Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -390,6 +388,17 @@ export const NovaChatView: React.FC<Props> = ({
 
     const novaCol = `novaChats/${profile.uid}/messages`;
 
+    // "Stop messaging" is enforced in code, so the AI cannot forget it
+    const stop = /(msg|message|text)\s*(mat|na|nai|nahi|nahin)\s*(kar|ker|bhej)(na|o|ay|ein)?\b|(stop|don'?t)\s+(messaging|texting|message|text)\b/i.test(text);
+    const resume = !stop && /(msg|message)\s*(kar|ker|kia kar|kiya kar)(o|na)\b|(you can|start)\s+(message|messaging|texting)/i.test(text);
+    if (stop || resume) {
+      updateDoc(doc(db, 'users', profile.uid), {
+        lastAutoPingMs: stop ? 4102444800000 : Date.now(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => setError('Could not save your messaging preference.'));
+      if (stop) reminders.forEach((r) => deleteDoc(doc(db, `novaReminders/${profile.uid}/items`, r.id)).catch(() => {}));
+    }
+
     // Stealth Silent Mode: save incoming message for Admin without AI reply, typing indicator, or user notice
     if (profile.repliesPaused) {
       try {
@@ -425,6 +434,13 @@ export const NovaChatView: React.FC<Props> = ({
     }
 
     setSending(true);
+    // Never leave the chat locked if the database or network hangs
+    const watchdog = window.setTimeout(() => {
+      sendingRef.current = false;
+      setSending(false);
+      setOptimistic([]);
+      setError('Connection is stuck. Check your internet, then reload the app.');
+    }, 45000);
     try {
       // Save user message & call Nova API in parallel for ultra-fast replies!
       const saveUserPromise = addDoc(collection(db, novaCol), {
@@ -555,7 +571,7 @@ export const NovaChatView: React.FC<Props> = ({
       }
 
       // Persist Nova's autonomous self-scheduled reminders (no Admin needed!)
-      if (data.reminders && data.reminders.length > 0) {
+      if (data.reminders && data.reminders.length > 0 && !stop) {
         const remCol = collection(db, `novaReminders/${profile.uid}/items`);
         await Promise.all(
           data.reminders.map((r) =>
@@ -624,6 +640,7 @@ export const NovaChatView: React.FC<Props> = ({
       const msg = err instanceof Error ? err.message : 'Could not send message.';
       setError(msg.includes('operationType') ? 'Database error while saving message.' : msg);
     } finally {
+      window.clearTimeout(watchdog);
       sendingRef.current = false;
       setSending(false);
     }
@@ -899,7 +916,6 @@ export const NovaChatView: React.FC<Props> = ({
               </span>
               <span className="opacity-40">·</span>
               <span className="truncate">{activeMoodObj.label}</span>
-              {profile.novaRefImageUrl ? <span className="hidden sm:inline"> · Look locked</span> : null}
             </p>
           </div>
         </div>
@@ -934,43 +950,16 @@ export const NovaChatView: React.FC<Props> = ({
           >
             <Phone className="h-4 w-4" />
           </button>
-          <button
-            type="button"
-            onClick={toggleAutoVoice}
-            title={
-              autoVoice
-                ? `Auto-voice ON (${companionGender} voice) — click to mute`
-                : `Turn on ${companionGender} voice replies`
-            }
-            aria-label={autoVoice ? 'Mute auto voice' : 'Enable auto voice'}
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition ${
-              autoVoice
-                ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
-                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-            }`}
-          >
-            {autoVoice ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowSetupModal(true)}
-            aria-label="Companion setup & mood"
-            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-800 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 sm:px-3"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{activeMoodObj.label}</span>
-          </button>
-          {realVisible.length > 0 && (
-            <button
-              type="button"
-              onClick={handleClearVisible}
-              title="Clear visible chat"
-              aria-label="Clear visible chat"
-              className="hidden h-9 w-9 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-red-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-red-400 sm:flex"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          )}
+          <details className="relative">
+            <summary aria-label="Chat menu" className="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full text-xl font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800">⋮</summary>
+            <div className="absolute right-0 top-11 z-50 w-56 rounded-xl border border-slate-200 bg-white p-1 text-sm text-slate-800 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+              <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); setShowSetupModal(true); }}>Chat settings and mood</button>
+              <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); toggleAutoVoice(); }}>{autoVoice ? 'Turn voice replies off' : 'Turn voice replies on'}</button>
+              <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); if (window.confirm("Clear this chat?")) void handleClearVisible(); }}>Clear chat</button>
+              <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); void (async () => { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); window.location.reload(); })(); }}>Check for update</button>
+              <p className="px-3 py-1.5 text-xs opacity-60">Version 1.3.0</p>
+            </div>
+          </details>
         </div>
       </header>
 
