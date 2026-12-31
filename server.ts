@@ -811,7 +811,7 @@ app.post('/api/nova/chat', async (req, res) => {
     const isAutonomousPing = Boolean(req.body?.isAutonomousPing);
     const scheduledTopic = String(req.body?.scheduledTopic || '').slice(0, 300);
     const scheduledMessage = String(req.body?.scheduledMessage || '').slice(0, 1000);
-    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-100) : [];
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-80) : [];
 
     if (!message && !mediaUrl && !isScheduledFollowUp && !isAutonomousPing) {
       res.status(400).json({ error: 'Message cannot be empty.' });
@@ -1338,7 +1338,7 @@ app.post('/api/admin/back-brain/inspect', requireAdminSession, async (req, res) 
     const novaMemory = String(req.body?.novaMemory || '').slice(0, 4000);
     const aboutUser = String(req.body?.aboutUser || '').slice(0, 3000);
     const adminGuidance = String(req.body?.adminGuidance || '').slice(0, 4000);
-    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-100) : [];
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-80) : [];
 
     const deletedMessages = history.filter((m: { deletedByUser?: boolean }) => m.deletedByUser);
     const chatLog = history

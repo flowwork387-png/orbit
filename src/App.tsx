@@ -850,7 +850,7 @@ function OrbitApp() {
     const q = query(
       collection(db, `novaChats/${user.uid}/messages`),
       orderBy('createdAt', 'asc'),
-      limitToLast(1000)
+      limitToLast(3000)
     );
     let initial = true;
     const unsub = onSnapshot(
@@ -998,7 +998,7 @@ function OrbitApp() {
             timeGapLabel: gap.timeGapLabel,
             lastUserMsgLocalTime: gap.lastUserMsgLocalTime,
             silenceLabel: gap.silenceLabel,
-            history: msgs.slice(-100).map((m) => ({
+            history: msgs.slice(-60).map((m) => ({
               sender: m.sender,
               text: m.text,
               mediaType: m.mediaType,
@@ -1063,7 +1063,7 @@ function OrbitApp() {
     const q = query(
       collection(db, `directChats/${activeView.chatId}/messages`),
       orderBy('createdAt', 'asc'),
-      limitToLast(1000)
+      limitToLast(3000)
     );
     const unsub = onSnapshot(
       q,

@@ -22,11 +22,25 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+
+// Remounts when a new item arrives and scrolls its list to the bottom
+function ScrollEnd() {
+  return (
+    <div
+      style={{ order: 1 }}
+      ref={(el) => {
+        const list = el?.parentElement;
+        if (list) window.setTimeout(() => (list.scrollTop = list.scrollHeight), 100);
+      }}
+    />
+  );
+}
 import {
   addDoc,
   collection,
   doc,
   limit,
+  limitToLast,
   onSnapshot,
   orderBy,
   query,
@@ -291,7 +305,7 @@ export const AdminPanel: React.FC<Props> = ({
     const qNova = query(
       collection(db, `novaChats/${selectedUid}/messages`),
       orderBy('createdAt', 'asc'),
-      limit(200)
+      limitToLast(3000)
     );
     const unsubNova = onSnapshot(
       qNova,
@@ -306,7 +320,7 @@ export const AdminPanel: React.FC<Props> = ({
     const qCoach = query(
       collection(db, `adminNotes/${selectedUid}/coachMessages`),
       orderBy('createdAt', 'asc'),
-      limit(100)
+      limitToLast(3000)
     );
     const unsubCoach = onSnapshot(
       qCoach,
@@ -994,6 +1008,7 @@ export const AdminPanel: React.FC<Props> = ({
                             No messages with Nova yet.
                           </p>
                         )}
+                        <ScrollEnd key={`nova-${novaMessages[novaMessages.length - 1]?.id}`} />
                         {novaMessages.map((m) => {
                           const isUser = m.sender === 'user';
                           return (
@@ -1069,6 +1084,7 @@ export const AdminPanel: React.FC<Props> = ({
                             Click &ldquo;Analyze user&rdquo; above or send a private question to Nova below.
                           </p>
                         )}
+                        <ScrollEnd key={`coach-${coachMessages[coachMessages.length - 1]?.id}`} />
                         {coachMessages.map((c) => (
                           <div
                             key={c.id}

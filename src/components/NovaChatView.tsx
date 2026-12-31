@@ -323,7 +323,7 @@ export const NovaChatView: React.FC<Props> = ({
             timeGapLabel: gap.timeGapLabel,
             lastUserMsgLocalTime: gap.lastUserMsgLocalTime,
             silenceLabel: gap.silenceLabel,
-            history: messages.slice(-100).map((m) => ({
+            history: messages.slice(-60).map((m) => ({
               sender: m.sender,
               text: m.text,
               mediaType: m.mediaType,
@@ -451,7 +451,7 @@ export const NovaChatView: React.FC<Props> = ({
       setSending(false);
       setOptimistic([]);
       setError('Connection is stuck. Check your internet, then reload the app.');
-    }, 45000);
+    }, 90000);
     try {
       // Save user message & call Nova API in parallel for ultra-fast replies!
       const saveUserPromise = addDoc(collection(db, novaCol), {
@@ -477,7 +477,7 @@ export const NovaChatView: React.FC<Props> = ({
       const gap = computeChatTimeGap(messages, toMillis(profile.createdAt));
 
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 20000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 55000);
       const novaApiPromise = fetch('/api/nova/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -509,7 +509,7 @@ export const NovaChatView: React.FC<Props> = ({
           timeGapLabel: gap.timeGapLabel,
           lastUserMsgLocalTime: gap.lastUserMsgLocalTime,
           silenceLabel: gap.silenceLabel,
-          history: messages.slice(-100).map((m) => ({
+          history: messages.slice(-60).map((m) => ({
             sender: m.sender,
             text: m.text,
             mediaType: m.mediaType,
@@ -970,7 +970,7 @@ export const NovaChatView: React.FC<Props> = ({
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={(e) => { e.currentTarget.closest('details')?.removeAttribute('open'); void (async () => { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); window.location.reload(); })(); }}>Check for update</button>
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={() => void enablePush().then((m) => window.alert(m)).catch(() => window.alert('Could not turn on notifications.'))}>Turn on notifications</button>
               <button type="button" className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700" onClick={() => void manageChatLock('nova')}>Chat lock (PIN)</button>
-              <p className="px-3 py-1.5 text-xs opacity-60">Version 1.9.0</p>
+              <p className="px-3 py-1.5 text-xs opacity-60">Version 1.9.3</p>
             </div>
           </details>
         </div>
