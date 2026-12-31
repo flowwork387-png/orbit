@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import { CodeBlock } from '../nx';
 import remarkGfm from 'remark-gfm';
 import {
   addDoc,
@@ -1153,7 +1154,7 @@ export const NovaChatView: React.FC<Props> = ({
                         <p className="whitespace-pre-wrap break-words">{m.text}</p>
                       ) : (
                         <div className="nova-md break-words">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.text}</ReactMarkdown>
+                          <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ pre: CodeBlock }}>{m.text}</ReactMarkdown>
                         </div>
                       )}
                     </div>

@@ -94,7 +94,7 @@ async function runInteractionWithFallback(
           generation_config: { thinking_level: level },
           store: false,
         },
-        { timeout: level === 'minimal' ? 12000 : 18000, maxRetries: 1 }
+        { timeout: level === 'minimal' ? 12000 : 25000, maxRetries: 1 }
       );
       return { interaction, modelUsed: model, searchUsed: false };
     } catch (err) {
@@ -462,6 +462,38 @@ const upload = multer({
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 
+// Sirf signed-in user (Firebase) ya admin
+app.use(['/api/nova', '/api/media/upload', '/api/auth/set-credentials'], async (req, res, next) => {
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const setting = req.baseUrl === '/api/auth/set-credentials';
+  if (!setting && verifyAdminToken(token)) return next();
+  try {
+    const key = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'firebase-applet-config.json'), 'utf8')).apiKey;
+    const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${key}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: token }),
+    });
+    const user = r.ok ? ((await r.json()) as { users?: { localId: string; email?: string }[] }).users?.[0] : undefined;
+    if (!user) return void res.status(401).json({ error: 'Please sign in again.' });
+    if (setting) Object.assign(req.body, { uid: user.localId, email: user.email || '' });
+    next();
+  } catch {
+    res.status(503).json({ error: 'Could not verify sign-in.' });
+  }
+});
+
+function replyRules(p: { emoji?: boolean; length?: string; tone?: string } = {}): string {
+  const len = p.length === 'short' ? '1-3 sentences' : p.length === 'detailed' ? 'detailed and complete' : 'as long as the question needs';
+  const tone = ['friendly', 'professional', 'funny', 'serious'].includes(p.tone || '') ? p.tone : 'friendly';
+  return [
+    'USER REPLY SETTINGS (override other style rules):',
+    `Length: ${len}. Tone: ${tone}. ${p.emoji === false ? 'Use no emojis.' : 'Emojis are fine in moderation.'}`,
+    'You also help with business, office work, coding and research. Give complete working code, clear lists and tables. For research or paper requests use search results and cite only real sources. If unsure, say so.',
+    'CODING RULES (when the message is about code): act as a senior developer. These override chat-style length limits.',
+    '1. Keep the existing language, framework and API unless asked to change them. 2. Find the root cause before fixing a bug. 3. Give complete runnable code in fenced blocks with the language name and file name, never "rest stays the same". 4. Check imports, types, edge cases, errors and security before answering. 5. Explain briefly in the user\'s language how to run and test it. 6. Never invent libraries or functions. 7. If a key detail is missing, state your assumption or ask one question.',
+    'Keep each reply under 5500 characters. For bigger projects, send one complete file or part at a time and ask to continue.',
+  ].join('\n');
+}
+
 // Web push: notifies a user even when the app is closed
 app.get('/api/push/key', (_req, res) => {
   res.json({ key: process.env.VAPID_PUBLIC_KEY || '' });
@@ -803,7 +835,7 @@ app.post('/api/nova/chat', async (req, res) => {
     const timeGapLabel = String(req.body?.timeGapLabel || '').trim().slice(0, 80);
     const lastUserMsgLocalTime = String(req.body?.lastUserMsgLocalTime || '').trim().slice(0, 80);
     const silenceLabel = String(req.body?.silenceLabel || '').trim().slice(0, 80);
-    const message = String(req.body?.message || '').trim().slice(0, 2000);
+    const message = String(req.body?.message || '').trim().slice(0, 6000);
     const mediaUrl = String(req.body?.mediaUrl || '').trim().slice(0, 500);
     const mediaType = String(req.body?.mediaType || 'none').trim();
     const mediaMime = String(req.body?.mediaMime || '').trim();
@@ -960,9 +992,9 @@ app.post('/api/nova/chat', async (req, res) => {
 
     const { interaction } = await runInteractionWithFallback(ai, {
       input: inputPayload,
-      system_instruction: systemInstruction,
+      system_instruction: `${systemInstruction}\n\n${replyRules(req.body?.replyPrefs)}`,
+      thinkingLevel: 'medium',
       preferSearch: shouldSearch,
-      thinkingLevel: isAutonomousPing || timeGapMinutes >= 240 ? 'low' : 'minimal',
     });
 
     const rawReply = interaction.output_text?.trim() || '';
@@ -1489,7 +1521,8 @@ app.post('/api/admin/coach', requireAdminSession, async (req, res) => {
 
     const { interaction } = await runInteractionWithFallback(ai, {
       input: inputPrompt,
-      system_instruction: systemInstruction,
+      system_instruction: `${systemInstruction}\n\nAnswer the admin's request completely and accurately from the data given. If something is not in the data, say so; never invent it.`,
+      thinkingLevel: 'medium',
       preferSearch: false,
     });
 
