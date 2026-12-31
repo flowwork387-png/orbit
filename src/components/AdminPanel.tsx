@@ -693,7 +693,7 @@ export const AdminPanel: React.FC<Props> = ({
 
   return (
     <div className="flex h-dvh flex-col bg-[#F7F8FA] text-[#0F172A] dark:bg-[#0B0F19] dark:text-slate-100">
-      <Records name={selectedUser?.displayName} msgs={novaMessages} />
+      <Records key={selectedUid} uid={selectedUser?.uid} name={selectedUser?.displayName} msgs={novaMessages} guidance={adminGuidance} paused={selectedUser?.repliesPaused} onGuidance={setAdminGuidance} />
       {/* Top Admin Header */}
       <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-900 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">

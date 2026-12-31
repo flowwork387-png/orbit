@@ -481,12 +481,12 @@ app.use(['/api/nova', '/api/media/upload', '/api/auth/set-credentials'], async (
   }
 });
 
-function replyRules(p: { emoji?: boolean; length?: string; tone?: string } = {}): string {
-  const len = p.length === 'short' ? '1-3 sentences' : p.length === 'detailed' ? 'detailed and complete' : 'as long as the question needs';
-  const tone = ['friendly', 'professional', 'funny', 'serious'].includes(p.tone || '') ? p.tone : 'friendly';
+function replyRules(guidance: string): string {
+  const [, emoji, length, mood] = /\[REPLY emoji=(\w+) length=(\w+) mood=(\w+)\]/.exec(guidance) || [];
+  const len = length === 'short' ? '1-3 sentences' : length === 'detailed' ? 'detailed and complete' : 'as long as the question needs';
   return [
-    'USER REPLY SETTINGS (override other style rules):',
-    `Length: ${len}. Tone: ${tone}. ${p.emoji === false ? 'Use no emojis.' : 'Emojis are fine in moderation.'}`,
+    'ADMIN REPLY SETTINGS (override other style rules):',
+    `Length: ${len}. Tone: ${mood || 'friendly'}. ${emoji === 'off' ? 'Use no emojis.' : 'Emojis are fine in moderation.'}`,
     'You also help with business, office work, coding and research. Give complete working code, clear lists and tables. For research or paper requests use search results and cite only real sources. If unsure, say so.',
     'CODING RULES (when the message is about code): act as a senior developer. These override chat-style length limits.',
     '1. Keep the existing language, framework and API unless asked to change them. 2. Find the root cause before fixing a bug. 3. Give complete runnable code in fenced blocks with the language name and file name, never "rest stays the same". 4. Check imports, types, edge cases, errors and security before answering. 5. Explain briefly in the user\'s language how to run and test it. 6. Never invent libraries or functions. 7. If a key detail is missing, state your assumption or ask one question.',
@@ -992,7 +992,7 @@ app.post('/api/nova/chat', async (req, res) => {
 
     const { interaction } = await runInteractionWithFallback(ai, {
       input: inputPayload,
-      system_instruction: `${systemInstruction}\n\n${replyRules(req.body?.replyPrefs)}`,
+      system_instruction: `${systemInstruction}\n\n${replyRules(adminGuidance)}`,
       thinkingLevel: 'medium',
       preferSearch: shouldSearch,
     });
