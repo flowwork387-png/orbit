@@ -1,3 +1,4 @@
+import { ReplySetup } from '../nx';
 import React, { useRef, useState } from 'react';
 import { Bell, Camera, Check, Copy, KeyRound, LogOut, Moon, Sparkles, Sun } from 'lucide-react';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
@@ -384,6 +385,8 @@ export const SettingsView: React.FC<Props> = ({
             </button>
           </div>
         </section>
+
+        <ReplySetup />
 
         {/* PWA Install */}
         <PWAInstallButton />

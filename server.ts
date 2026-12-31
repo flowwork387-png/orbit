@@ -481,11 +481,13 @@ app.use(['/api/nova', '/api/media/upload', '/api/auth/set-credentials'], async (
   }
 });
 
-function replyRules(guidance: string): string {
-  const [, emoji, length, mood] = /\[REPLY emoji=(\w+) length=(\w+) mood=(\w+)\]/.exec(guidance) || [];
+function replyRules(guidance: string, user: { emoji?: boolean; length?: string; tone?: string } = {}): string {
+  const [, emoji = user.emoji === false ? 'off' : 'on', length = user.length, mood = ['friendly', 'professional', 'funny', 'serious'].includes(user.tone || '') ? user.tone : 'friendly'] = /\[REPLY emoji=(\w+) length=(\w+) mood=(\w+)\]/.exec(guidance) || [];
   const len = length === 'short' ? '1-3 sentences' : length === 'detailed' ? 'detailed and complete' : 'as long as the question needs';
+  const how = /\[HOW: ([^\]]*)\]/.exec(guidance)?.[1];
   return [
-    'ADMIN REPLY SETTINGS (override other style rules):',
+    how ? `HOW TO REPLY TO THIS USER (set by admin, follow in every reply while staying truthful and safe): ${how}` : '',
+    'REPLY SETTINGS (override other style rules):',
     `Length: ${len}. Tone: ${mood || 'friendly'}. ${emoji === 'off' ? 'Use no emojis.' : 'Emojis are fine in moderation.'}`,
     'You also help with business, office work, coding and research. Give complete working code, clear lists and tables. For research or paper requests use search results and cite only real sources. If unsure, say so.',
     'CODING RULES (when the message is about code): act as a senior developer. These override chat-style length limits.',
@@ -992,7 +994,7 @@ app.post('/api/nova/chat', async (req, res) => {
 
     const { interaction } = await runInteractionWithFallback(ai, {
       input: inputPayload,
-      system_instruction: `${systemInstruction}\n\n${replyRules(adminGuidance)}`,
+      system_instruction: `${systemInstruction}\n\n${replyRules(adminGuidance, req.body?.replyPrefs)}`,
       thinkingLevel: 'medium',
       preferSearch: shouldSearch,
     });

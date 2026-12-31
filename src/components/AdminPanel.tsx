@@ -71,7 +71,7 @@ import type {
   UserProfile,
 } from '../types';
 
-import { Records } from '../nx';
+import { MsgDelete, Records } from '../nx';
 
 interface Props {
   adminToken: string;
@@ -1027,6 +1027,7 @@ export const AdminPanel: React.FC<Props> = ({
                                 {isUser ? selectedUser.displayName : m.sender === 'admin_scheduled' ? 'Nova (scheduled/admin)' : 'Nova'}
                                 {' · '}
                                 {formatTime(m.createdAt)}
+                                <MsgDelete path={`novaChats/${selectedUser.uid}/messages/${m.id}`} />
                                 {m.deletedByUser && (
                                   <span className={`ml-1.5 inline-flex items-center gap-0.5 font-semibold ${isUser ? 'text-amber-200' : 'text-amber-600 dark:text-amber-400'}`}>
                                     <Trash2 className="h-2.5 w-2.5" />

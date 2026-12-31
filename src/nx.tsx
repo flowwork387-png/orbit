@@ -8,7 +8,13 @@ window.fetch = async (input, init) => {
   if (!/^\/api\/(nova|media\/upload|auth\/set-credentials)/.test(url)) return raw(input, init);
   const headers = new Headers(init?.headers);
   if (auth.currentUser && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${await auth.currentUser.getIdToken()}`);
-  return raw(input, { ...init, headers });
+  let body = init?.body;
+  if (url === '/api/nova/chat' && typeof body === 'string') {
+    const p = loadPrefs();
+    if (p.closed) return new Response(JSON.stringify({ error: 'Chat band hai. Settings mein Reply setup se kholein.' }), { status: 503 });
+    body = JSON.stringify({ ...JSON.parse(body), replyPrefs: p });
+  }
+  return raw(input, { ...init, headers, body });
 };
 
 const box = 'fixed z-[60] w-64 space-y-2 rounded-xl border bg-white p-3 text-sm text-slate-900 shadow-xl';
@@ -16,6 +22,8 @@ const box = 'fixed z-[60] w-64 space-y-2 rounded-xl border bg-white p-3 text-sm 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 
 const TAG = /\n?\[REPLY emoji=(\w+) length=(\w+) mood=(\w+)\]/;
+
+const HOW = /\n?\[HOW: ([^\]]*)\]/;
 
 async function wipe(path: string) {
   const docs = (await getDocs(collection(db, path))).docs;
@@ -32,6 +40,13 @@ export function Records({ uid, name, msgs, guidance, paused, onGuidance }: { uid
     if (ask && !window.confirm(ask)) return;
     try { await job(); } catch (e) { window.alert(`Nahi ho saka: ${(e as Error).message}`); }
   };
+  const saveHow = (text: string) => {
+    const clean = text.replace(/[\[\]]/g, '').trim();
+    const next = guidance.replace(HOW, '') + (clean ? `\n[HOW: ${clean}]` : '');
+    run(async () => { await updateDoc(doc(db, 'users', uid!), { adminGuidance: next, updatedAt: serverTimestamp() }); onGuidance(next); window.alert('Save ho gaya'); });
+  };
+  const [how, setHow] = useState<string | null>(null);
+  const howValue = how ?? HOW.exec(guidance)?.[1] ?? '';
   const loadChats = () => run(async () => setChats((await getDocs(query(collection(db, 'directChats'), where('participants', 'array-contains', uid)))).docs));
   const [, emoji = 'on', length = 'normal', mood = 'friendly'] = TAG.exec(guidance) || [];
   const setReply = (k: string, v: string) => {
@@ -61,6 +76,10 @@ export function Records({ uid, name, msgs, guidance, paused, onGuidance }: { uid
       <p>Emoji {pick('emoji', emoji, ['on', 'off'])} Lambai {pick('length', length, ['short', 'normal', 'detailed'])}</p>
       <p>Mood {pick('mood', mood, ['friendly', 'professional', 'funny', 'serious'])}</p>
       <label className="block"><input type="checkbox" checked={!!paused} onChange={e => { const v = e.target.checked; run(() => updateDoc(doc(db, 'users', uid!), { repliesPaused: v, updatedAt: serverTimestamp() })); }} /> Nova ke reply band</label>
+      <label className="block">Is user ko reply kaise karna hai?
+        <textarea className="w-full rounded border p-1" rows={4} maxLength={600} value={howValue} onChange={e => setHow(e.target.value)} placeholder="Misal: Aap keh kar baat karo, Roman Urdu mein, mukhtasar, business ke mashwaray do" />
+      </label>
+      <button className="rounded bg-indigo-600 px-3 py-1 text-white" onClick={() => saveHow(howValue)}>Save</button>
       <hr />
       <input className="w-full rounded border p-1" placeholder="Chat mein talash…" value={q} onChange={e => setQ(e.target.value)} />
       <label className="block">Kab se <input type="datetime-local" value={from} onChange={e => setFrom(e.target.value)} /></label>
@@ -91,4 +110,33 @@ export function CodeBlock({ children }: { children?: any }) {
       <pre className="overflow-x-auto !m-0 !bg-transparent p-3 text-xs">{children}</pre>
     </div>
   );
+}
+
+const PREF = 'orbit-reply-prefs';
+function loadPrefs() {
+  const base = { emoji: true, length: 'normal', tone: 'friendly', closed: false };
+  try { return { ...base, ...JSON.parse(localStorage.getItem(PREF) || '{}') }; } catch { return base; }
+}
+
+export function ReplySetup() {
+  const [p, setP] = useState(loadPrefs);
+  const set = (k: string, v: unknown) => { const n = { ...p, [k]: v }; setP(n); try { localStorage.setItem(PREF, JSON.stringify(n)); } catch {} };
+  const field = 'ml-2 rounded border bg-white p-1 text-slate-900';
+  return (
+    <div className="space-y-2 rounded-2xl border border-slate-200 p-4 text-sm dark:border-slate-700">
+      <b>Reply setup</b>
+      <label className="block"><input type="checkbox" checked={p.emoji} onChange={e => set('emoji', e.target.checked)} /> Emoji use karo</label>
+      <label className="block">Reply <select className={field} value={p.length} onChange={e => set('length', e.target.value)}><option value="short">Chhota</option><option value="normal">Normal</option><option value="detailed">Tafseeli</option></select></label>
+      <label className="block">Mood <select className={field} value={p.tone} onChange={e => set('tone', e.target.value)}><option value="friendly">Dostana</option><option value="professional">Professional</option><option value="funny">Mazahiya</option><option value="serious">Sanjeeda</option></select></label>
+      <label className="block"><input type="checkbox" checked={p.closed} onChange={e => set('closed', e.target.checked)} /> Nova chat band rakho</label>
+    </div>
+  );
+}
+
+export function MsgDelete({ path }: { path: string }) {
+  const del = async () => {
+    if (!window.confirm('Yeh message hamesha ke liye delete karein?')) return;
+    try { await deleteDoc(doc(db, path)); } catch (e) { window.alert(`Nahi ho saka: ${(e as Error).message}`); }
+  };
+  return <button type="button" className="ml-2 font-semibold text-red-500" onClick={del}>Delete</button>;
 }
