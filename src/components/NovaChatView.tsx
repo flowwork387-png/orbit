@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
-import { CodeBlock } from '../nx';
+import { CodeBlock, DeepSearchToggle } from '../nx';
 import remarkGfm from 'remark-gfm';
 import {
   addDoc,
@@ -1287,6 +1287,7 @@ export const NovaChatView: React.FC<Props> = ({
       </div>
 
       {/* Sleek compact WhatsApp-style mobile composer */}
+      <DeepSearchToggle />
       <form
         onSubmit={handleSend}
         className="relative shrink-0 border-t border-slate-200 bg-white px-2.5 py-2 pb-safe dark:border-slate-800 dark:bg-slate-900 sm:px-4 sm:py-2.5"

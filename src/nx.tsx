@@ -12,7 +12,7 @@ window.fetch = async (input, init) => {
   if (url === '/api/nova/chat' && typeof body === 'string') {
     const p = loadPrefs();
     if (p.closed) return new Response(JSON.stringify({ error: 'Chat band hai. Settings mein Reply setup se kholein.' }), { status: 503 });
-    body = JSON.stringify({ ...JSON.parse(body), replyPrefs: p });
+    body = JSON.stringify({ ...JSON.parse(body), replyPrefs: p, deepSearch: sessionStorage.getItem('orbit-deep') === '1' });
   }
   return raw(input, { ...init, headers, body });
 };
@@ -139,4 +139,14 @@ export function MsgDelete({ path }: { path: string }) {
     try { await deleteDoc(doc(db, path)); } catch (e) { window.alert(`Nahi ho saka: ${(e as Error).message}`); }
   };
   return <button type="button" className="ml-2 font-semibold text-red-500" onClick={del}>Delete</button>;
+}
+
+export function DeepSearchToggle() {
+  const [on, setOn] = useState(() => sessionStorage.getItem('orbit-deep') === '1');
+  const flip = () => { sessionStorage.setItem('orbit-deep', on ? '0' : '1'); setOn(!on); };
+  return (
+    <button type="button" aria-pressed={on} onClick={flip} className={`mx-3 my-1 self-start rounded-full border px-3 py-1 text-xs ${on ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 text-slate-500'}`}>
+      🔎 Deep Search {on ? 'ON' : 'OFF'}
+    </button>
+  );
 }

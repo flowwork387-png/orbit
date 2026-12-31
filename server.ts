@@ -481,6 +481,8 @@ app.use(['/api/nova', '/api/media/upload', '/api/auth/set-credentials'], async (
   }
 });
 
+const DEEP_RULES = `\n\nDEEP SEARCH IS ON (overrides length settings): search the web with several different queries. Then report source by source: website name, what it says, and its date if known. Point out where sources disagree, and end with your own short conclusion. Name only websites that actually appear in the search results; never claim you used Bing or another search engine. If no search results are available, say the search failed.`;
+
 function replyRules(guidance: string, user: { emoji?: boolean; length?: string; tone?: string } = {}): string {
   const [, emoji = user.emoji === false ? 'off' : 'on', length = user.length, mood = ['friendly', 'professional', 'funny', 'serious'].includes(user.tone || '') ? user.tone : 'friendly'] = /\[REPLY emoji=(\w+) length=(\w+) mood=(\w+)\]/.exec(guidance) || [];
   const len = length === 'short' ? '1-3 sentences' : length === 'detailed' ? 'detailed and complete' : 'as long as the question needs';
@@ -870,7 +872,7 @@ app.post('/api/nova/chat', async (req, res) => {
 
     // Smart conditional Google Search: only for genuine live web/news/rate/weather queries
     const searchPattern = /\b(latest news|breaking news|weather|mausam|price of|rate of|qeemat|score|live match|taza khabar|today'?s news|search google|google search|find online|stock price|bitcoin|dollar rate|petrol price|gold rate)\b/i;
-    const shouldSearch = !isScheduledFollowUp && !isAutonomousPing && searchPattern.test(message);
+    const shouldSearch = !isScheduledFollowUp && !isAutonomousPing && (req.body?.deepSearch === true || searchPattern.test(message));
 
     const nowMs = Date.now();
     const isTeacher = mood === 'teacher';
@@ -994,7 +996,7 @@ app.post('/api/nova/chat', async (req, res) => {
 
     const { interaction } = await runInteractionWithFallback(ai, {
       input: inputPayload,
-      system_instruction: `${systemInstruction}\n\n${replyRules(adminGuidance, req.body?.replyPrefs)}`,
+      system_instruction: `${systemInstruction}\n\n${replyRules(adminGuidance, req.body?.replyPrefs)}${req.body?.deepSearch === true ? DEEP_RULES : ''}`,
       thinkingLevel: 'medium',
       preferSearch: shouldSearch,
     });
